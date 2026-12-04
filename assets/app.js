@@ -5,15 +5,16 @@
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
-   - Nút "VT-TS điều chuyển" + Cột Trạng thái (BBBG, PXK) + Chuyển thư mục
+   - Nút "VT-TS điều chuyển" + Cột Trạng thái (BBBG, PXK, Tốt, Hỏng) + Chuyển thư mục
+   - Hiệu ứng làm nổi bật dòng đang thao tác để tránh nhầm sang dòng khác
    ===================================================================== */
 (function () {
   'use strict';
 
-  const BUILD = '2026.11.23-2';
+  const BUILD = '2026.12.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
-  const STATUS_OPTIONS = ['', 'BBBG', 'PXK','Tốt','Hỏng'];
+  const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
   const TRANSFER_FOLDER_ID = 'vt-ts-dieu-chuyen';
   const TRANSFER_FOLDER_LABEL = 'VT-TS điều chuyển';
   const STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
@@ -61,7 +62,9 @@
 
   const STATUS_BADGE_STYLE = {
     BBBG: 'background:#ede9fe;color:#5b21b6;border-color:#c4b5fd;',
-    PXK: 'background:#ffedd5;color:#9a3412;border-color:#fdba74;'
+    PXK: 'background:#ffedd5;color:#9a3412;border-color:#fdba74;',
+    'Tốt': 'background:#dcfce7;color:#166534;border-color:#86efac;',
+    'Hỏng': 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;'
   };
 
   const BTN_STYLE = {
@@ -130,6 +133,55 @@
     if (layout) layout.hidden = false;
   }
 
+  function ensureRowFocusStyle() {
+    if ($('#labRowFocusStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'labRowFocusStyle';
+    st.textContent = `
+      tbody tr.row-focused {
+        outline: 2px solid #0284c7;
+        outline-offset: -2px;
+        background: #e0f2fe !important;
+        box-shadow: inset 4px 0 0 #0284c7, 0 2px 8px rgba(2, 132, 199, 0.16);
+        transition: background-color 0.16s ease, box-shadow 0.16s ease;
+      }
+      tbody tr.row-focused td {
+        background: transparent !important;
+      }
+      tbody tr.row-action-pulse {
+        animation: labRowPulse 0.55s ease;
+      }
+      @keyframes labRowPulse {
+        0% { background: #bae6fd; box-shadow: inset 5px 0 0 #0369a1; }
+        100% { background: #e0f2fe; box-shadow: inset 4px 0 0 #0284c7; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function highlightRowFocus(tr, pulse = false) {
+    if (!tr || !tr.matches('tbody tr[data-row-idx]')) return;
+    ensureRowFocusStyle();
+    const table = tr.closest('table');
+    if (table) {
+      $$('tbody tr.row-focused', table).forEach(other => {
+        if (other !== tr) other.classList.remove('row-focused', 'row-action-pulse');
+      });
+    }
+    tr.classList.add('row-focused');
+    if (pulse) {
+      tr.classList.remove('row-action-pulse');
+      void tr.offsetWidth;
+      tr.classList.add('row-action-pulse');
+    }
+  }
+
+  function restoreRowFocusByIdx(mainEl, idx) {
+    if (idx == null || isNaN(Number(idx))) return;
+    const tr = $(`tbody tr[data-row-idx="${Number(idx)}"]`, mainEl);
+    if (tr) highlightRowFocus(tr, true);
+  }
+
   function getSyncStatusInfo() {
     const role = localStorage.getItem('lab_user_role') || localStorage.getItem('sync_role') || '';
     const username = localStorage.getItem('lab_username') || localStorage.getItem('sync_user') || '';
@@ -174,8 +226,14 @@
 
   function normalizeStatus(val) {
     if (!val) return '';
-    const raw = String(val).trim().toUpperCase();
-    return (raw === 'BBBG' || raw === 'PXK') ? raw : String(val).trim();
+    const raw = String(val).trim();
+    const upper = raw.toUpperCase();
+    if (upper === 'BBBG') return 'BBBG';
+    if (upper === 'PXK') return 'PXK';
+    const folded = fold(raw);
+    if (folded === 'tot') return 'Tốt';
+    if (folded === 'hong') return 'Hỏng';
+    return raw;
   }
 
   let uidN = 0;
@@ -205,7 +263,7 @@
       const iSer = idxOf(/serial|s\/n/);
       const iPart = idxOf(/part|pasnumber/);
       const iNote = idxOf(/ghi chu|tinh trang|nhap kho/);
-      const iStatus = idxOf(/trang thai|bbbg|pxk/);
+      const iStatus = idxOf(/trang thai|bbbg|pxk|tot|hong/);
 
       stt = String((iStt >= 0 ? v[iStt] : v[0]) ?? (index + 1));
       tenVT = String((iTen >= 0 ? v[iTen] : v[2]) ?? '');
@@ -769,7 +827,7 @@
     const folderOpts = leafEntries.map(e => `<option value="${esc(e.node.id)}" ${e.node.id === chosenId ? 'selected' : ''}>${esc(e.pathNodes.map(x => x.label).join(' / '))}</option>`).join('');
     const defaultSrc = V.sourceFilter !== 'ALL' ? V.sourceFilter : CFG.defaultSource;
     const srcOpts = SRC_LIST.map(s => `<option value="${esc(s)}" ${s === defaultSrc ? 'selected' : ''}>${esc(s)}</option>`).join('');
-    const statusOpts = STATUS_OPTIONS.map(st => `<option value="${esc(st)}">${st ? esc(st) : '-- Chọn trạng thái (BBBG / PXK) --'}</option>`).join('');
+    const statusOpts = STATUS_OPTIONS.map(st => `<option value="${esc(st)}">${st ? esc(st) : '-- Chọn trạng thái --'}</option>`).join('');
     const lookups = collectCatalogLookups();
     const toOpts = arr => arr.map(val => `<option value="${esc(val)}">${esc(val)}</option>`).join('');
     const lookupBlock = (label, id, dlId, selId, ph, list) => `
@@ -797,7 +855,7 @@
               <label style="font-size:12px;font-weight:600;">Nguồn
                 <select id="aiSrc" style="width:100%;margin-top:3px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;">${srcOpts}</select>
               </label>
-              <label style="font-size:12px;font-weight:600;">Trạng thái (BBBG / PXK)
+              <label style="font-size:12px;font-weight:600;">Trạng thái
                 <select id="aiStatus" style="width:100%;margin-top:3px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;">${statusOpts}</select>
               </label>
             </div>
@@ -952,6 +1010,8 @@
               <select id="trStatusSelect" style="width:100%;margin-top:4px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;">
                 <option value="BBBG">BBBG</option>
                 <option value="PXK">PXK</option>
+                <option value="Tốt">Tốt</option>
+                <option value="Hỏng">Hỏng</option>
               </select>
             </label>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">
@@ -1365,7 +1425,7 @@
     const st = normalizeStatus(currentStatus);
     const opts = STATUS_OPTIONS.map(opt => `<option value="${esc(opt)}" ${st === opt ? 'selected' : ''}>${opt ? esc(opt) : '-- Trạng thái --'}</option>`).join('');
     const bStyle = STATUS_BADGE_STYLE[st] || 'background:#ffffff;color:#1e293b;border-color:#cbd5e1;';
-    return `<select class="row-status-select" data-idx="${idx}" title="Chọn trạng thái (BBBG, PXK)" style="padding:3px 6px;border-radius:6px;border:1px solid;font-size:12px;font-weight:700;cursor:pointer;${bStyle}">${opts}</select>`;
+    return `<select class="row-status-select" data-idx="${idx}" title="Chọn trạng thái (BBBG, PXK, Tốt, Hỏng)" style="padding:3px 6px;border-radius:6px;border:1px solid;font-size:12px;font-weight:700;cursor:pointer;${bStyle}">${opts}</select>`;
   }
 
   function renderTableRows(currentNodeId, entries) {
@@ -1423,6 +1483,18 @@
   }
 
   function bindMainTableEvents(mainEl, currentNodeId) {
+    ensureRowFocusStyle();
+
+    mainEl.addEventListener('focusin', e => {
+      const tr = e.target.closest('tbody tr[data-row-idx]');
+      if (tr) highlightRowFocus(tr, false);
+    });
+
+    mainEl.addEventListener('click', e => {
+      const tr = e.target.closest('tbody tr[data-row-idx]');
+      if (tr) highlightRowFocus(tr, false);
+    });
+
     $$('.row-status-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
       const idx = Number(sel.getAttribute('data-idx'));
       const rowObj = getRowsForNode(currentNodeId)[idx];
@@ -1430,10 +1502,13 @@
       setRowField(rowObj, idx, 7, sel.value);
       persist();
       renderMain();
+      restoreRowFocusByIdx(mainEl, idx);
       toast(rowObj.status ? `Đã cập nhật trạng thái: ${rowObj.status}` : 'Đã xoá trạng thái');
     }));
 
     $$('.btn-row-del', mainEl).forEach(btn => btn.addEventListener('click', () => {
+      const tr = btn.closest('tbody tr[data-row-idx]');
+      highlightRowFocus(tr, true);
       if (!V.edit) { toast('Hãy bấm nút "Chỉnh sửa" để mở khoá nút xoá 🗑'); return; }
       const idx = Number(btn.getAttribute('data-idx'));
       const rows = getRowsForNode(currentNodeId);
@@ -1446,6 +1521,8 @@
     }));
 
     $$('.row-move-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
+      const tr = sel.closest('tbody tr[data-row-idx]');
+      highlightRowFocus(tr, true);
       if (sel.value) moveRowToNode(currentNodeId, Number(sel.getAttribute('data-idx')), sel.value);
     }));
 
@@ -1457,6 +1534,7 @@
         $$('.cell-edit', tr).forEach(inp => {
           const colIdx = Number(inp.getAttribute('data-col'));
           inp.addEventListener('change', () => {
+            highlightRowFocus(tr, true);
             setRowField(rowObj, idx, colIdx, inp.value);
             persist();
           });
