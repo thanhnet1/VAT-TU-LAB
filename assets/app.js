@@ -13,7 +13,7 @@
   const BUILD = '2026.11.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
-  const STATUS_OPTIONS = ['', 'BBBG', 'PXK'];
+  const STATUS_OPTIONS = ['', 'BBBG', 'PXK','Tốt','Hỏng'];
   const TRANSFER_FOLDER_ID = 'vt-ts-dieu-chuyen';
   const TRANSFER_FOLDER_LABEL = 'VT-TS điều chuyển';
   const STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
