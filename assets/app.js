@@ -1864,8 +1864,8 @@
       }
     };
 
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
-    const waitTimer = setTimeout(finishBoot, 250);
+    if (window.__DATA_ALL_LOADED && window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
+    const waitTimer = setTimeout(finishBoot, 600);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
 
