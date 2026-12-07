@@ -66,35 +66,68 @@
 
 <script src="assets/config.js?v=2026.11.23-2"></script>
 <script>
-  window.__DATA_PART_COUNT = 0;
-  window.__DATA_PART_TOTAL = 4;
-  window.__collectDataPart = function (partObj) {
-    window.__DATA_PART_COUNT += 1;
-    if (!window.APP_DATA || typeof window.APP_DATA !== 'object') {
-      window.APP_DATA = { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
+  window.__LAB_DATA_ROOT = window.__LAB_DATA_ROOT || { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
+  window.__LAB_SEEN_CHUNKS = window.__LAB_SEEN_CHUNKS || new WeakSet();
+
+  window.__mergeLabDataSource = function (srcObj) {
+    if (!srcObj) return window.__LAB_DATA_ROOT;
+    const root = window.__LAB_DATA_ROOT;
+
+    if (Array.isArray(srcObj)) {
+      root.sheets = root.sheets.concat(srcObj);
+      window.APP_DATA = root;
+      return root;
     }
-    if (!Array.isArray(window.APP_DATA.sheets)) {
-      window.APP_DATA.sheets = [];
-    }
-    const candidate = partObj || window.APP_DATA;
-    if (candidate && candidate !== window.APP_DATA) {
-      if (candidate.meta && typeof candidate.meta === 'object') {
-        window.APP_DATA.meta = Object.assign({}, window.APP_DATA.meta || {}, candidate.meta);
+
+    if (typeof srcObj === 'object') {
+      if (srcObj.meta && typeof srcObj.meta === 'object') {
+        root.meta = Object.assign({}, root.meta || {}, srcObj.meta);
       }
-      if (Array.isArray(candidate.sheets)) {
-        window.APP_DATA.sheets = window.APP_DATA.sheets.concat(candidate.sheets);
+      if (Array.isArray(srcObj.sheets)) {
+        if (srcObj === root) {
+          window.APP_DATA = root;
+          return root;
+        }
+        if (!window.__LAB_SEEN_CHUNKS.has(srcObj)) {
+          window.__LAB_SEEN_CHUNKS.add(srcObj);
+          const existingIds = new Set(root.sheets.map(s => s && s.id).filter(Boolean));
+          for (const sh of srcObj.sheets) {
+            if (!sh) continue;
+            if (sh.id && existingIds.has(sh.id)) {
+              const targetSheet = root.sheets.find(x => x && x.id === sh.id);
+              if (targetSheet && Array.isArray(sh.blocks)) {
+                targetSheet.blocks = (targetSheet.blocks || []).concat(sh.blocks);
+              }
+            } else {
+              if (sh.id) existingIds.add(sh.id);
+              root.sheets.push(sh);
+            }
+          }
+        }
       }
     }
-    if (window.__DATA_PART_COUNT >= window.__DATA_PART_TOTAL) {
-      window.__DATA_ALL_LOADED = true;
-      window.dispatchEvent(new CustomEvent('lab:data-ready', { detail: window.APP_DATA }));
+
+    window.APP_DATA = root;
+    return root;
+  };
+
+  window.__handleDataScriptLoaded = function (el) {
+    if (el) {
+      if (el.dataset.labLoaded === '1') return;
+      el.dataset.labLoaded = '1';
     }
+    if (window.APP_DATA && window.APP_DATA !== window.__LAB_DATA_ROOT) {
+      window.__mergeLabDataSource(window.APP_DATA);
+    } else if (window.APP_DATA === window.__LAB_DATA_ROOT) {
+      window.APP_DATA = window.__LAB_DATA_ROOT;
+    }
+    window.dispatchEvent(new CustomEvent('lab:data-ready', { detail: window.APP_DATA }));
   };
 </script>
-<script src="assets/data-1.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
-<script src="assets/data-2.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
-<script src="assets/data-3.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
-<script src="assets/data-4.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
+<script src="js/data_truyen_dan.js?v=2026.11.23-2" onload="window.__handleDataScriptLoaded(this)"></script>
+<script src="js/data_kiem_ke_2026.js?v=2026.11.23-2" onload="window.__handleDataScriptLoaded(this)"></script>
+<script src="js/data_vat_tu_ton_kho.js?v=2026.11.23-2" onload="window.__handleDataScriptLoaded(this)"></script>
+<script src="data_complete_loader.js?v=2026.11.23-2" onload="window.__handleDataScriptLoaded(this)"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfjs-dist/3.11.174/pdf.min.js" defer></script>
@@ -103,10 +136,11 @@
 <script src="assets/app.js?v=2026.11.23-2"></script>
 <script>
   window.addEventListener('DOMContentLoaded', function () {
+    if (window.APP_DATA && window.APP_DATA !== window.__LAB_DATA_ROOT && typeof window.__mergeLabDataSource === 'function') {
+      window.__mergeLabDataSource(window.APP_DATA);
+    }
     if (window.LabApp && window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && typeof window.LabApp.setData === 'function') {
-      if (!window.LabApp.DATA || !Array.isArray(window.LabApp.DATA.sheets) || !window.LabApp.DATA.sheets.length) {
-        window.LabApp.setData(window.APP_DATA);
-      }
+      window.LabApp.setData(window.APP_DATA);
     }
     if (window.Sync && window.LabApp && typeof window.Sync.init === 'function') {
       window.Sync.init(window.LabApp);
