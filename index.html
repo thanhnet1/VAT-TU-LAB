@@ -65,13 +65,36 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="assets/config.js?v=2026.11.23-2"></script>
-
-<!-- 4 file thay thế assets/data.js: 3 module theo thư mục + 1 file gộp window.LAB_DATA -->
-<script src="js/data_truyen_dan.js?v=2026.11.23-2"></script>
-<script src="js/data_kiem_ke_2026.js?v=2026.11.23-2"></script>
-<script src="js/data_vat_tu_ton_kho.js?v=2026.11.23-2"></script>
-<script src="data_complete_loader.js?v=2026.11.23-2" onload="window.APP_DATA = window.APP_DATA || window.LAB_DATA; window.dispatchEvent(new CustomEvent('lab:data-ready',{detail:window.APP_DATA}))"></script>
-
+<script>
+  window.__DATA_PART_COUNT = 0;
+  window.__DATA_PART_TOTAL = 4;
+  window.__collectDataPart = function (partObj) {
+    window.__DATA_PART_COUNT += 1;
+    if (!window.APP_DATA || typeof window.APP_DATA !== 'object') {
+      window.APP_DATA = { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
+    }
+    if (!Array.isArray(window.APP_DATA.sheets)) {
+      window.APP_DATA.sheets = [];
+    }
+    const candidate = partObj || window.APP_DATA;
+    if (candidate && candidate !== window.APP_DATA) {
+      if (candidate.meta && typeof candidate.meta === 'object') {
+        window.APP_DATA.meta = Object.assign({}, window.APP_DATA.meta || {}, candidate.meta);
+      }
+      if (Array.isArray(candidate.sheets)) {
+        window.APP_DATA.sheets = window.APP_DATA.sheets.concat(candidate.sheets);
+      }
+    }
+    if (window.__DATA_PART_COUNT >= window.__DATA_PART_TOTAL) {
+      window.__DATA_ALL_LOADED = true;
+      window.dispatchEvent(new CustomEvent('lab:data-ready', { detail: window.APP_DATA }));
+    }
+  };
+</script>
+<script src="assets/data-1.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
+<script src="assets/data-2.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
+<script src="assets/data-3.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
+<script src="assets/data-4.js?v=2026.11.23-2" onload="window.__collectDataPart(window.APP_DATA)"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfjs-dist/3.11.174/pdf.min.js" defer></script>
@@ -80,13 +103,9 @@
 <script src="assets/app.js?v=2026.11.23-2"></script>
 <script>
   window.addEventListener('DOMContentLoaded', function () {
-    const dataset = window.APP_DATA || window.LAB_DATA;
-    if (dataset && !window.APP_DATA) {
-      window.APP_DATA = dataset;
-    }
-    if (window.LabApp && dataset && Array.isArray(dataset.sheets) && typeof window.LabApp.setData === 'function') {
+    if (window.LabApp && window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && typeof window.LabApp.setData === 'function') {
       if (!window.LabApp.DATA || !Array.isArray(window.LabApp.DATA.sheets) || !window.LabApp.DATA.sheets.length) {
-        window.LabApp.setData(dataset);
+        window.LabApp.setData(window.APP_DATA);
       }
     }
     if (window.Sync && window.LabApp && typeof window.Sync.init === 'function') {
