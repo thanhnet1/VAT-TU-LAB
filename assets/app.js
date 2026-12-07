@@ -493,8 +493,10 @@
 
     if (Array.isArray(sheets)) {
       for (const sh of sheets) {
+        if (!sh) continue;
         const shTarget = resolveTargetNodeId(sh.id) || resolveTargetNodeId(sh.name);
         for (const blk of (Array.isArray(sh.blocks) ? sh.blocks : [])) {
+          if (!blk) continue;
           const blkTarget = (CFG.splitTablesByTitle ? resolveTargetNodeId(blk.title) : null) || shTarget;
           (Array.isArray(blk.rows) ? blk.rows : []).forEach((r, idx) => {
             const norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, sh.id);
@@ -582,7 +584,8 @@
   function ensureIds(sheets) {
     if (!Array.isArray(sheets)) return;
     const seen = new Set();
-    sheets.forEach(s => Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
+    sheets.forEach(s => s && Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
+      if (!b) return;
       if (!Array.isArray(b.cols) || !b.cols.length) b.cols = STANDARD_COLS.slice();
       b.rows = dedupeRowArray(b.rows, b.cols, s.id, seen);
       b.rows.forEach(r => { if (!r.i) r.i = r.r ? `${s.id}:${bi}:${r.r}` : 'u' + uid(); });
@@ -1824,7 +1827,10 @@
     });
 
     window.addEventListener('hashchange', () => { parseHash(); render(); });
-    window.addEventListener('lab:data-ready', e => { const next = (e && e.detail) || window.APP_DATA; if (next && Array.isArray(next.sheets)) setBaselineData(next); });
+    window.addEventListener('lab:data-ready', e => {
+      const next = (e && e.detail) || window.APP_DATA;
+      if (next && Array.isArray(next.sheets)) setBaselineData(next);
+    });
     window.addEventListener('sync:status', () => renderMain());
     window.addEventListener('lab:sync-state', () => renderMain());
     window.addEventListener('sync:updated', e => refreshFromSync(e && e.detail ? e.detail : null));
@@ -1864,8 +1870,11 @@
       }
     };
 
-    if (window.__DATA_ALL_LOADED && window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
-    const waitTimer = setTimeout(finishBoot, 600);
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) {
+      finishBoot();
+      return;
+    }
+    const waitTimer = setTimeout(finishBoot, 400);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
 
