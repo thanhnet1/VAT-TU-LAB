@@ -1,8 +1,7 @@
 /* =====================================================================
-   app.js – VẬT TƯ – TÀI SẢN
+   assets/app.js – VẬT TƯ – TÀI SẢN
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
-   - Tự động nhận dữ liệu mới từ các file data_*.js khi version cập nhật
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
@@ -12,7 +11,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.11.23-2';
+  const BUILD = '2026.12.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -517,18 +516,6 @@
     return store;
   }
 
-  function countTotalRowsInSheets(sheets) {
-    if (!Array.isArray(sheets)) return 0;
-    let total = 0;
-    for (const sh of sheets) {
-      if (!sh || !Array.isArray(sh.blocks)) continue;
-      for (const b of sh.blocks) {
-        if (b && Array.isArray(b.rows)) total += b.rows.length;
-      }
-    }
-    return total;
-  }
-
   let DATA = { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
   let storeData = {};
   const ST = { sheets: [], slips: { xuat: [], nhap: [] }, customFolders: {}, deletedFolders: {}, dirty: false, updatedAt: 0 };
@@ -636,12 +623,9 @@
       const saved = JSON.parse(localStorage.getItem(LS('state')) || 'null');
       if (saved && Array.isArray(saved.sheets)) {
         const metaVer = (DATA && DATA.meta && DATA.meta.version) || '';
-        const baselineRowsCount = countTotalRowsInSheets(DATA && DATA.sheets);
-        const savedRowsCount = countTotalRowsInSheets(saved.sheets);
-        const versionMatched = !metaVer || saved.ver === metaVer;
-        const canReuseSaved = saved.dirty || (versionMatched && (savedRowsCount > 0 || baselineRowsCount === 0));
-
-        if (canReuseSaved) {
+        const hasDataSheets = !!(DATA && Array.isArray(DATA.sheets) && DATA.sheets.length);
+        const savedHasRows = saved.sheets.some(s => Array.isArray(s.blocks) && s.blocks.some(b => Array.isArray(b.rows) && b.rows.length));
+        if ((!metaVer || saved.ver === metaVer || saved.dirty) && (savedHasRows || !hasDataSheets || saved.dirty)) {
           customFoldersByParent = (saved.customFolders && typeof saved.customFolders === 'object')
             ? clone(saved.customFolders)
             : ((saved.slips && saved.slips._customFolders && typeof saved.slips._customFolders === 'object')
@@ -696,7 +680,6 @@
 
   function resetToBaseline() {
     localStorage.removeItem(LS('state'));
-    localStorage.removeItem(LS('baseline_ver'));
     hydrateFromBaseline(false);
     const d = $('#dirty');
     if (d) d.hidden = true;
@@ -1711,21 +1694,7 @@
     if (!nextData || !Array.isArray(nextData.sheets)) return;
     DATA = nextData;
     syncPublicHandles();
-
-    const prevVer = localStorage.getItem(LS('baseline_ver')) || '';
-    const curVer = (DATA.meta && DATA.meta.version) ? String(DATA.meta.version) : '';
-    const savedRaw = localStorage.getItem(LS('state'));
-    let savedObj = null;
-    try { savedObj = savedRaw ? JSON.parse(savedRaw) : null; } catch (_) {}
-
-    if ((curVer && curVer !== prevVer) || !savedObj || !savedObj.dirty) {
-      if (curVer) localStorage.setItem(LS('baseline_ver'), curVer);
-      hydrateFromBaseline(true);
-      saveLocal();
-    } else {
-      loadState();
-    }
-
+    loadState();
     parseHash();
     render();
   }
