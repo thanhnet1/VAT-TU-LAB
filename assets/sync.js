@@ -103,7 +103,7 @@
 
   function toMillis(updVal) {
     if (!updVal) return 0;
-    if (typeof updVal === 'number') return updVal;
+    if (typeof updVal === 'number') return isFinite(updVal) ? updVal : 0;
     if (typeof updVal.toMillis === 'function') return updVal.toMillis();
     if (typeof updVal.seconds === 'number') return (updVal.seconds * 1000) + Math.floor((updVal.nanoseconds || 0) / 1e6);
     var parsed = Date.parse(updVal);
@@ -249,6 +249,8 @@
     var ops = [], base = S.baseline, lr = localRows(), lf = localFolders(), M = S.M;
 
     if (!M.folders) M.folders = {};
+    if (!M.rows) M.rows = {};
+    if (!M.blocks) M.blocks = {};
 
     lf.forEach(function (fObj, fid) {
       var sig = folderSig(fObj);
@@ -346,19 +348,25 @@
     var isGuest = currentRole === 'guest';
     var btnEdit = $('#btnEdit');
     if (btnEdit) btnEdit.style.display = isGuest ? 'none' : '';
-    if (isGuest) {
-      document.querySelectorAll('#main button, #main .tbtn').forEach(function (el) {
-        var text = (el.textContent || '').toLowerCase();
-        var idClass = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
-        if (text.includes('thêm') || text.includes('xoá') || text.includes('chuyển') || idClass.includes('admin')) {
-          if (!text.includes('xem')) {
-            el.style.opacity = '0.35';
-            el.style.pointerEvents = 'none';
-            el.title = 'Tài khoản Khách chỉ có quyền xem.';
-          }
-        }
-      });
-    }
+
+    document.querySelectorAll('#main button, #main .tbtn').forEach(function (el) {
+      var text = (el.textContent || '').toLowerCase();
+      var idClass = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
+      var isWriteAction = (text.includes('thêm') || text.includes('xoá') || text.includes('xóa') || text.includes('chuyển') || idClass.includes('admin')) && !text.includes('xem');
+      if (!isWriteAction) return;
+
+      if (isGuest) {
+        el.style.opacity = '0.35';
+        el.style.pointerEvents = 'none';
+        el.setAttribute('aria-disabled', 'true');
+        el.title = 'Tài khoản Khách chỉ có quyền xem.';
+      } else if (el.getAttribute('aria-disabled') === 'true') {
+        el.style.opacity = '';
+        el.style.pointerEvents = '';
+        el.removeAttribute('aria-disabled');
+        if (el.title === 'Tài khoản Khách chỉ có quyền xem.') el.title = '';
+      }
+    });
   }
 
   function setState(st) {
@@ -498,6 +506,9 @@
   function applyRow(d) {
     var data = d.data || {}, rid = data.rid || d.id;
     if (!rid) return false;
+    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
+    if (!S.M.rows) S.M.rows = {};
+
     var rs = data.del ? 'DEL' : rowSig(data);
     var idx = localRows(), cur = idx.get(rid);
     var ls = cur ? rowSig(cur.row) : 'DEL';
@@ -552,6 +563,9 @@
     if (data.del || !data.sid) return false;
     var s = A.sheetById(data.sid);
     if (!s) return false;
+    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
+    if (!S.M.blocks) S.M.blocks = {};
+
     var key = data.sid + '|' + data.title, b = null, i;
     for (i = 0; i < s.blocks.length; i++) if (s.blocks[i].title === data.title) b = s.blocks[i];
     var changed = false;
@@ -573,6 +587,7 @@
     var data = d.data || {};
     var fid = data.id || d.id;
     if (!fid) return false;
+    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
     if (!S.M.folders) S.M.folders = {};
     if (!A.ST.customFolders) A.ST.customFolders = {};
 
@@ -638,9 +653,12 @@
 
   function onDocs(col, docs) {
     if (COLS.indexOf(col) < 0 || !Array.isArray(docs)) return;
+    if (!S.since || typeof S.since !== 'object') {
+      S.since = { rows: 0, blocks: 0, folders: 0 };
+    }
     var changed = 0, maxUpd = S.since[col] || 0, maxDocUpd = 0;
-    docs.sort(function (a, b) { return (a.upd || 0) - (b.upd || 0); });
-    docs.forEach(function (d) {
+    var sortedDocs = docs.slice().sort(function (a, b) { return toMillis(a && a.upd) - toMillis(b && b.upd); });
+    sortedDocs.forEach(function (d) {
       S.remoteSeen++;
       var u = toMillis(d && d.upd);
       if (u > maxDocUpd) maxDocUpd = u;
@@ -1097,8 +1115,8 @@
 
       S.baseline = buildBaseline();
       var m = loadMeta();
-      S.since = (m && m.since) || { rows: 0, blocks: 0, folders: 0 };
-      S.M = (m && m.M) || { rows: {}, blocks: {}, folders: {} };
+      S.since = (m && m.since && typeof m.since === 'object') ? m.since : { rows: 0, blocks: 0, folders: 0 };
+      S.M = (m && m.M && typeof m.M === 'object') ? m.M : { rows: {}, blocks: {}, folders: {} };
       S.inited = m ? !!m.inited : false;
       COLS.forEach(function (c) {
         if (!S.M[c]) S.M[c] = {};
