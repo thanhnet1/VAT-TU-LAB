@@ -5,17 +5,21 @@
 (function () {
   'use strict';
 
-  var prev = window.APP_CONFIG && typeof window.APP_CONFIG === 'object' ? window.APP_CONFIG : {};
-  var extSync = window.LAB_SYNC_CONFIG && typeof window.LAB_SYNC_CONFIG === 'object' ? window.LAB_SYNC_CONFIG : {};
+  function isPlainObject(val) {
+    return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+  }
+
+  var prev = isPlainObject(window.APP_CONFIG) ? window.APP_CONFIG : {};
+  var extSync = isPlainObject(window.LAB_SYNC_CONFIG) ? window.LAB_SYNC_CONFIG : {};
   var prevSync = Object.assign(
     {},
     extSync,
-    prev.sync && typeof prev.sync === 'object' ? prev.sync : {}
+    isPlainObject(prev.sync) ? prev.sync : {}
   );
   var prevFb = Object.assign(
     {},
-    extSync.firebase && typeof extSync.firebase === 'object' ? extSync.firebase : {},
-    prevSync.firebase && typeof prevSync.firebase === 'object' ? prevSync.firebase : {}
+    isPlainObject(extSync.firebase) ? extSync.firebase : {},
+    isPlainObject(prevSync.firebase) ? prevSync.firebase : {}
   );
 
   var defaultFirebase = {
@@ -30,14 +34,17 @@
   };
 
   var mergedFb = Object.assign({}, defaultFirebase, prevFb);
-  if (prevFb.databaseURL && !prevFb.projectId) {
-    var m = String(prevFb.databaseURL).match(/^https:\/\/([a-z0-9-]+?)(?:-default-rtdb)?(?:\.[a-z0-9-]+)?\.firebaseio\.com/i);
+  if (prevFb.databaseURL && !mergedFb.projectId) {
+    var m = String(prevFb.databaseURL).match(
+      /^https:\/\/([a-z0-9-]+?)(?:-default-rtdb)?(?:\.[a-z0-9-]+)?\.firebaseio\.com/i
+    );
     if (m && m[1]) mergedFb.projectId = m[1];
   }
-  if (!prevFb.databaseURL && mergedFb.projectId) {
-    mergedFb.databaseURL = 'https://' + String(mergedFb.projectId).trim() + '-default-rtdb.asia-southeast1.firebasedatabase.app';
+  if (!mergedFb.databaseURL && mergedFb.projectId) {
+    mergedFb.databaseURL =
+      'https://' + String(mergedFb.projectId).trim() + '-default-rtdb.asia-southeast1.firebasedatabase.app';
   }
-  if (!prevFb.storageBucket && mergedFb.projectId) {
+  if (!mergedFb.storageBucket && mergedFb.projectId) {
     mergedFb.storageBucket = String(mergedFb.projectId).trim() + '.firebasestorage.app';
   }
 
@@ -45,42 +52,58 @@
   var channel = String(prevSync.channel || 'vat-tu-tai-san').trim() || 'vat-tu-tai-san';
   var basePath = workspace + '/' + channel;
 
-  var normalizedSync = Object.assign({
-    provider: 'firebase',
-    mode: 'two-way',
-    workspace: workspace,
-    channel: channel,
-    rootPath: basePath,
-    paths: {
-      state: basePath + '/state',
-      sheets: basePath + '/sheets',
-      customFolders: basePath + '/customFolders',
-      slips: basePath + '/slips',
-      meta: basePath + '/meta'
+  var defaultPaths = {
+    state: basePath + '/state',
+    sheets: basePath + '/sheets',
+    customFolders: basePath + '/customFolders',
+    slips: basePath + '/slips',
+    meta: basePath + '/meta'
+  };
+
+  // Chỉ giữ rootPath / paths tùy chỉnh nếu người dùng truyền tường minh và khớp workspace/channel hiện tại
+  var hasExplicitRootPath = typeof prevSync.rootPath === 'string' && prevSync.rootPath.trim().length > 0;
+  var resolvedRootPath = hasExplicitRootPath ? prevSync.rootPath.trim() : basePath;
+  if (resolvedRootPath.indexOf(basePath) !== 0 && !prevSync.allowCustomRootPath) {
+    resolvedRootPath = basePath;
+  }
+
+  var customPaths = isPlainObject(prevSync.paths) ? prevSync.paths : {};
+  var resolvedPaths = {
+    state: customPaths.state || resolvedRootPath + '/state',
+    sheets: customPaths.sheets || resolvedRootPath + '/sheets',
+    customFolders: customPaths.customFolders || resolvedRootPath + '/customFolders',
+    slips: customPaths.slips || resolvedRootPath + '/slips',
+    meta: customPaths.meta || resolvedRootPath + '/meta'
+  };
+
+  var normalizedSync = Object.assign(
+    {
+      provider: 'firebase',
+      mode: 'two-way',
+      workspace: workspace,
+      channel: channel,
+      rootPath: resolvedRootPath,
+      paths: resolvedPaths,
+      sdkBase: 'https://www.gstatic.com/firebasejs/10.12.2/',
+      autoSync: true,
+      realtime: true,
+      pullOnFocus: true,
+      pullOnVisible: true,
+      debounceMs: 250,
+      pollIntervalMs: 15000,
+      syncFolders: true,
+      syncSlips: true,
+      conflictStrategy: 'last-write-wins'
     },
-    sdkBase: 'https://www.gstatic.com/firebasejs/10.12.2/',
-    autoSync: true,
-    realtime: true,
-    pullOnFocus: true,
-    pullOnVisible: true,
-    debounceMs: 250,
-    pollIntervalMs: 15000,
-    syncFolders: true,
-    syncSlips: true,
-    conflictStrategy: 'last-write-wins'
-  }, prevSync, {
-    workspace: workspace,
-    channel: channel,
-    rootPath: prevSync.rootPath || basePath,
-    paths: Object.assign({
-      state: basePath + '/state',
-      sheets: basePath + '/sheets',
-      customFolders: basePath + '/customFolders',
-      slips: basePath + '/slips',
-      meta: basePath + '/meta'
-    }, prevSync.paths || {}),
-    firebase: mergedFb
-  });
+    prevSync,
+    {
+      workspace: workspace,
+      channel: channel,
+      rootPath: resolvedRootPath,
+      paths: Object.assign({}, defaultPaths, resolvedPaths),
+      firebase: mergedFb
+    }
+  );
 
   var defaultTreeMenu = [
     {
@@ -165,26 +188,26 @@
       icon: '📁',
       allowCreate: true,
       defaultCollapsed: true,
-      matchKeywords: ['vo tuyen', 'radio', 'rrus', 'baseband'],
+      matchKeywords: ['vo tuyen', 'vô tuyến', 'radio', 'rrus', 'baseband'],
       children: []
     },
     {
       id: 'vat-tu-do-luong',
       label: 'Vật tư đo lường',
       icon: '📄',
-      matchKeywords: ['do luong', 'do kiem', 'vt do kiem']
+      matchKeywords: ['do luong', 'đo lường', 'do kiem', 'đo kiểm', 'vt do kiem']
     },
     {
       id: 'vat-tu-sua-chua',
       label: 'Vật tư sửa chữa',
       icon: '📄',
-      matchKeywords: ['sua chua', 'hu hong']
+      matchKeywords: ['sua chua', 'sửa chữa', 'hu hong', 'hư hỏng']
     },
     {
       id: 'vat-tu-khong-ro-nguon-goc',
       label: 'Vật tư không rõ nguồn gốc',
       icon: '📄',
-      matchKeywords: ['khong ro', 'ko ro nguon']
+      matchKeywords: ['khong ro', 'không rõ', 'ko ro nguon', 'không rõ nguồn gốc']
     },
     {
       id: 'tai-san',
@@ -192,7 +215,7 @@
       icon: '📁',
       allowCreate: true,
       defaultCollapsed: true,
-      matchKeywords: ['tai san'],
+      matchKeywords: ['tai san', 'tài sản'],
       children: []
     }
   ];
@@ -317,15 +340,17 @@
       ? prev.tableColumns
       : ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú'],
     storageKey: prev.storageKey || 'vat-tu-tai-san-lab-v2',
-    maxSearchResults: prev.maxSearchResults || 400,
+    maxSearchResults: typeof prev.maxSearchResults === 'number' && prev.maxSearchResults > 0
+      ? prev.maxSearchResults
+      : 400,
     splitTablesByTitle: prev.splitTablesByTitle !== undefined ? prev.splitTablesByTitle : true,
 
     treeMenu: Array.isArray(prev.treeMenu) && prev.treeMenu.length ? prev.treeMenu : defaultTreeMenu,
-    sheetRouteMap: Object.assign({}, defaultSheetRouteMap, prev.sheetRouteMap || {}),
-    blockRouteMap: Object.assign({}, defaultBlockRouteMap, prev.blockRouteMap || {}),
-    sheetLabels: Object.assign({}, defaultSheetLabels, prev.sheetLabels || {}),
-    colorMeaning: Object.assign({}, defaultColorMeaning, prev.colorMeaning || {}),
-    authUsers: Object.assign({}, defaultAuthUsers, prev.authUsers || {}),
+    sheetRouteMap: Object.assign({}, defaultSheetRouteMap, isPlainObject(prev.sheetRouteMap) ? prev.sheetRouteMap : {}),
+    blockRouteMap: Object.assign({}, defaultBlockRouteMap, isPlainObject(prev.blockRouteMap) ? prev.blockRouteMap : {}),
+    sheetLabels: Object.assign({}, defaultSheetLabels, isPlainObject(prev.sheetLabels) ? prev.sheetLabels : {}),
+    colorMeaning: Object.assign({}, defaultColorMeaning, isPlainObject(prev.colorMeaning) ? prev.colorMeaning : {}),
+    authUsers: Object.assign({}, defaultAuthUsers, isPlainObject(prev.authUsers) ? prev.authUsers : {}),
     sync: normalizedSync
   });
 
