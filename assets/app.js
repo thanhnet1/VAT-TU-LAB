@@ -1,8 +1,7 @@
 /* =====================================================================
-   app.js – VẬT TƯ – TÀI SẢN
+   assets/app.js – VẬT TƯ – TÀI SẢN
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
-   - Tự động nhận dữ liệu mới từ các file data_*.js khi version cập nhật
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
@@ -332,13 +331,22 @@
 
   CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
 
-  function cloneTreeWithCustomFolders(nodes = [], customMap = {}) {
-    const mapped = (Array.isArray(nodes) ? nodes : []).map(node => {
-      if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
-      const children = Array.isArray(node.children) ? cloneTreeWithCustomFolders(node.children, customMap) : [];
-      const extra = Array.isArray(customMap[node.id]) ? customMap[node.id].filter(x => x && x.id !== TRANSFER_FOLDER_ID) : [];
-      return Object.assign({}, node, { children: [...children, ...extra] });
-    });
+  function cloneTreeWithCustomFolders(nodes = [], customMap = {}, deletedMap = deletedFolders) {
+    const delSet = deletedMap && typeof deletedMap === 'object' ? deletedMap : {};
+    const mapped = (Array.isArray(nodes) ? nodes : [])
+      .filter(node => node && !delSet[node.id])
+      .map(node => {
+        if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
+        const children = Array.isArray(node.children) ? cloneTreeWithCustomFolders(node.children, customMap, delSet) : [];
+        const extra = Array.isArray(customMap[node.id])
+          ? customMap[node.id]
+              .filter(x => x && x.id !== TRANSFER_FOLDER_ID && !delSet[x.id])
+              .map(x => Object.assign({}, x, {
+                children: Array.isArray(x.children) ? cloneTreeWithCustomFolders(x.children, customMap, delSet) : []
+              }))
+          : [];
+        return Object.assign({}, node, { children: [...children, ...extra] });
+      });
     return insertTransferNextToAsset(mapped);
   }
 
@@ -361,7 +369,7 @@
   let nodeById = new Map();
 
   function rebuildTreeIndex() {
-    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent);
+    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent, deletedFolders);
     flatNodes = flattenTree(activeTree);
     nodeById = new Map(flatNodes.map(item => [item.node.id, item]));
   }
@@ -494,10 +502,8 @@
 
     if (Array.isArray(sheets)) {
       for (const sh of sheets) {
-        if (!sh) continue;
         const shTarget = resolveTargetNodeId(sh.id) || resolveTargetNodeId(sh.name);
         for (const blk of (Array.isArray(sh.blocks) ? sh.blocks : [])) {
-          if (!blk) continue;
           const blkTarget = (CFG.splitTablesByTitle ? resolveTargetNodeId(blk.title) : null) || shTarget;
           (Array.isArray(blk.rows) ? blk.rows : []).forEach((r, idx) => {
             const norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, sh.id);
@@ -515,18 +521,6 @@
       }
     }
     return store;
-  }
-
-  function countTotalRowsInSheets(sheets) {
-    if (!Array.isArray(sheets)) return 0;
-    let total = 0;
-    for (const sh of sheets) {
-      if (!sh || !Array.isArray(sh.blocks)) continue;
-      for (const b of sh.blocks) {
-        if (b && Array.isArray(b.rows)) total += b.rows.length;
-      }
-    }
-    return total;
   }
 
   let DATA = { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
@@ -597,8 +591,7 @@
   function ensureIds(sheets) {
     if (!Array.isArray(sheets)) return;
     const seen = new Set();
-    sheets.forEach(s => s && Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
-      if (!b) return;
+    sheets.forEach(s => Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
       if (!Array.isArray(b.cols) || !b.cols.length) b.cols = STANDARD_COLS.slice();
       b.rows = dedupeRowArray(b.rows, b.cols, s.id, seen);
       b.rows.forEach(r => { if (!r.i) r.i = r.r ? `${s.id}:${bi}:${r.r}` : 'u' + uid(); });
@@ -636,12 +629,9 @@
       const saved = JSON.parse(localStorage.getItem(LS('state')) || 'null');
       if (saved && Array.isArray(saved.sheets)) {
         const metaVer = (DATA && DATA.meta && DATA.meta.version) || '';
-        const baselineRowsCount = countTotalRowsInSheets(DATA && DATA.sheets);
-        const savedRowsCount = countTotalRowsInSheets(saved.sheets);
-        const versionMatched = !metaVer || saved.ver === metaVer;
-        const canReuseSaved = saved.dirty || (versionMatched && (savedRowsCount > 0 || baselineRowsCount === 0));
-
-        if (canReuseSaved) {
+        const hasDataSheets = !!(DATA && Array.isArray(DATA.sheets) && DATA.sheets.length);
+        const savedHasRows = saved.sheets.some(s => Array.isArray(s.blocks) && s.blocks.some(b => Array.isArray(b.rows) && b.rows.length));
+        if ((!metaVer || saved.ver === metaVer || saved.dirty) && (savedHasRows || !hasDataSheets || saved.dirty)) {
           customFoldersByParent = (saved.customFolders && typeof saved.customFolders === 'object')
             ? clone(saved.customFolders)
             : ((saved.slips && saved.slips._customFolders && typeof saved.slips._customFolders === 'object')
@@ -696,7 +686,6 @@
 
   function resetToBaseline() {
     localStorage.removeItem(LS('state'));
-    localStorage.removeItem(LS('baseline_ver'));
     hydrateFromBaseline(false);
     const d = $('#dirty');
     if (d) d.hidden = true;
@@ -1505,15 +1494,18 @@
   function bindMainTableEvents(mainEl, currentNodeId) {
     ensureRowFocusStyle();
 
-    mainEl.addEventListener('focusin', e => {
-      const tr = e.target.closest('tbody tr[data-row-idx]');
-      if (tr) highlightRowFocus(tr, false);
-    });
+    if (!mainEl._rowFocusBound) {
+      mainEl._rowFocusBound = true;
+      mainEl.addEventListener('focusin', e => {
+        const tr = e.target.closest('tbody tr[data-row-idx]');
+        if (tr) highlightRowFocus(tr, false);
+      });
 
-    mainEl.addEventListener('click', e => {
-      const tr = e.target.closest('tbody tr[data-row-idx]');
-      if (tr) highlightRowFocus(tr, false);
-    });
+      mainEl.addEventListener('click', e => {
+        const tr = e.target.closest('tbody tr[data-row-idx]');
+        if (tr) highlightRowFocus(tr, false);
+      });
+    }
 
     $$('.row-status-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
       const idx = Number(sel.getAttribute('data-idx'));
@@ -1637,10 +1629,18 @@
 
     const folderInp = $('#folderSearchInput', mainEl);
     folderInp?.addEventListener('input', () => {
+      const caret = folderInp.selectionStart;
       V.folderQuery = folderInp.value || '';
       V.query = V.folderQuery;
       syncSearchInputs();
       renderMain();
+      const nextInp = $('#folderSearchInput', mainEl);
+      if (nextInp) {
+        nextInp.focus();
+        if (typeof caret === 'number') {
+          try { nextInp.setSelectionRange(caret, caret); } catch (_) {}
+        }
+      }
     });
     $('#btnClearFolderSearch', mainEl)?.addEventListener('click', () => {
       V.folderQuery = '';
@@ -1680,12 +1680,17 @@
 
   function refreshFromSync(remotePayload) {
     if (remotePayload && typeof remotePayload === 'object') {
+      const remoteTs = Number(remotePayload.updatedAt || 0);
+      const localTs = Number(ST.updatedAt || 0);
+      if (ST.dirty && localTs > 0 && remoteTs > 0 && remoteTs < localTs) {
+        return;
+      }
       if (Array.isArray(remotePayload.sheets)) ST.sheets = clone(remotePayload.sheets);
       if (remotePayload.customFolders && typeof remotePayload.customFolders === 'object') ST.customFolders = clone(remotePayload.customFolders);
       else if (remotePayload.slips && remotePayload.slips._customFolders && typeof remotePayload.slips._customFolders === 'object') ST.customFolders = clone(remotePayload.slips._customFolders);
       if (remotePayload.deletedFolders && typeof remotePayload.deletedFolders === 'object') ST.deletedFolders = clone(remotePayload.deletedFolders);
       if (remotePayload.slips && typeof remotePayload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(remotePayload.slips));
-      if (typeof remotePayload.updatedAt === 'number' && remotePayload.updatedAt > 0) ST.updatedAt = remotePayload.updatedAt;
+      if (remoteTs > 0) ST.updatedAt = remoteTs;
       ST.dirty = false;
     }
 
@@ -1711,21 +1716,7 @@
     if (!nextData || !Array.isArray(nextData.sheets)) return;
     DATA = nextData;
     syncPublicHandles();
-
-    const prevVer = localStorage.getItem(LS('baseline_ver')) || '';
-    const curVer = (DATA.meta && DATA.meta.version) ? String(DATA.meta.version) : '';
-    const savedRaw = localStorage.getItem(LS('state'));
-    let savedObj = null;
-    try { savedObj = savedRaw ? JSON.parse(savedRaw) : null; } catch (_) {}
-
-    if ((curVer && curVer !== prevVer) || !savedObj || !savedObj.dirty) {
-      if (curVer) localStorage.setItem(LS('baseline_ver'), curVer);
-      hydrateFromBaseline(true);
-      saveLocal();
-    } else {
-      loadState();
-    }
-
+    loadState();
     parseHash();
     render();
   }
@@ -1858,10 +1849,7 @@
     });
 
     window.addEventListener('hashchange', () => { parseHash(); render(); });
-    window.addEventListener('lab:data-ready', e => {
-      const next = (e && e.detail) || window.APP_DATA;
-      if (next && Array.isArray(next.sheets)) setBaselineData(next);
-    });
+    window.addEventListener('lab:data-ready', e => { const next = (e && e.detail) || window.APP_DATA; if (next && Array.isArray(next.sheets)) setBaselineData(next); });
     window.addEventListener('sync:status', () => renderMain());
     window.addEventListener('lab:sync-state', () => renderMain());
     window.addEventListener('sync:updated', e => refreshFromSync(e && e.detail ? e.detail : null));
@@ -1901,11 +1889,8 @@
       }
     };
 
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) {
-      finishBoot();
-      return;
-    }
-    const waitTimer = setTimeout(finishBoot, 400);
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
+    const waitTimer = setTimeout(finishBoot, 250);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
 
