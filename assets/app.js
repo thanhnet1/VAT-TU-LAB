@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.11.23-2';
+  const BUILD = '2026.12.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -331,22 +331,13 @@
 
   CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
 
-  function cloneTreeWithCustomFolders(nodes = [], customMap = {}, deletedMap = deletedFolders) {
-    const delSet = deletedMap && typeof deletedMap === 'object' ? deletedMap : {};
-    const mapped = (Array.isArray(nodes) ? nodes : [])
-      .filter(node => node && !delSet[node.id])
-      .map(node => {
-        if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
-        const children = Array.isArray(node.children) ? cloneTreeWithCustomFolders(node.children, customMap, delSet) : [];
-        const extra = Array.isArray(customMap[node.id])
-          ? customMap[node.id]
-              .filter(x => x && x.id !== TRANSFER_FOLDER_ID && !delSet[x.id])
-              .map(x => Object.assign({}, x, {
-                children: Array.isArray(x.children) ? cloneTreeWithCustomFolders(x.children, customMap, delSet) : []
-              }))
-          : [];
-        return Object.assign({}, node, { children: [...children, ...extra] });
-      });
+  function cloneTreeWithCustomFolders(nodes = [], customMap = {}) {
+    const mapped = (Array.isArray(nodes) ? nodes : []).map(node => {
+      if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
+      const children = Array.isArray(node.children) ? cloneTreeWithCustomFolders(node.children, customMap) : [];
+      const extra = Array.isArray(customMap[node.id]) ? customMap[node.id].filter(x => x && x.id !== TRANSFER_FOLDER_ID) : [];
+      return Object.assign({}, node, { children: [...children, ...extra] });
+    });
     return insertTransferNextToAsset(mapped);
   }
 
@@ -369,7 +360,7 @@
   let nodeById = new Map();
 
   function rebuildTreeIndex() {
-    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent, deletedFolders);
+    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent);
     flatNodes = flattenTree(activeTree);
     nodeById = new Map(flatNodes.map(item => [item.node.id, item]));
   }
@@ -1494,18 +1485,15 @@
   function bindMainTableEvents(mainEl, currentNodeId) {
     ensureRowFocusStyle();
 
-    if (!mainEl._rowFocusBound) {
-      mainEl._rowFocusBound = true;
-      mainEl.addEventListener('focusin', e => {
-        const tr = e.target.closest('tbody tr[data-row-idx]');
-        if (tr) highlightRowFocus(tr, false);
-      });
+    mainEl.addEventListener('focusin', e => {
+      const tr = e.target.closest('tbody tr[data-row-idx]');
+      if (tr) highlightRowFocus(tr, false);
+    });
 
-      mainEl.addEventListener('click', e => {
-        const tr = e.target.closest('tbody tr[data-row-idx]');
-        if (tr) highlightRowFocus(tr, false);
-      });
-    }
+    mainEl.addEventListener('click', e => {
+      const tr = e.target.closest('tbody tr[data-row-idx]');
+      if (tr) highlightRowFocus(tr, false);
+    });
 
     $$('.row-status-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
       const idx = Number(sel.getAttribute('data-idx'));
@@ -1629,18 +1617,10 @@
 
     const folderInp = $('#folderSearchInput', mainEl);
     folderInp?.addEventListener('input', () => {
-      const caret = folderInp.selectionStart;
       V.folderQuery = folderInp.value || '';
       V.query = V.folderQuery;
       syncSearchInputs();
       renderMain();
-      const nextInp = $('#folderSearchInput', mainEl);
-      if (nextInp) {
-        nextInp.focus();
-        if (typeof caret === 'number') {
-          try { nextInp.setSelectionRange(caret, caret); } catch (_) {}
-        }
-      }
     });
     $('#btnClearFolderSearch', mainEl)?.addEventListener('click', () => {
       V.folderQuery = '';
@@ -1680,17 +1660,12 @@
 
   function refreshFromSync(remotePayload) {
     if (remotePayload && typeof remotePayload === 'object') {
-      const remoteTs = Number(remotePayload.updatedAt || 0);
-      const localTs = Number(ST.updatedAt || 0);
-      if (ST.dirty && localTs > 0 && remoteTs > 0 && remoteTs < localTs) {
-        return;
-      }
       if (Array.isArray(remotePayload.sheets)) ST.sheets = clone(remotePayload.sheets);
       if (remotePayload.customFolders && typeof remotePayload.customFolders === 'object') ST.customFolders = clone(remotePayload.customFolders);
       else if (remotePayload.slips && remotePayload.slips._customFolders && typeof remotePayload.slips._customFolders === 'object') ST.customFolders = clone(remotePayload.slips._customFolders);
       if (remotePayload.deletedFolders && typeof remotePayload.deletedFolders === 'object') ST.deletedFolders = clone(remotePayload.deletedFolders);
       if (remotePayload.slips && typeof remotePayload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(remotePayload.slips));
-      if (remoteTs > 0) ST.updatedAt = remoteTs;
+      if (typeof remotePayload.updatedAt === 'number' && remotePayload.updatedAt > 0) ST.updatedAt = remotePayload.updatedAt;
       ST.dirty = false;
     }
 
@@ -1889,8 +1864,8 @@
       }
     };
 
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
-    const waitTimer = setTimeout(finishBoot, 250);
+    if (window.__DATA_ALL_LOADED && window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
+    const waitTimer = setTimeout(finishBoot, 600);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
 
