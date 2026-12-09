@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.12.23-2';
+  const BUILD = '2026.11.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -527,6 +527,18 @@
     treeCollapsed: {}
   };
 
+  function getExternalBaseline() {
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) {
+      return window.APP_DATA;
+    }
+    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets) && window.LAB_DATA.sheets.length) {
+      return window.LAB_DATA;
+    }
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) return window.APP_DATA;
+    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets)) return window.LAB_DATA;
+    return null;
+  }
+
   function getCurrentFolderQuery() {
     return (V.folderQuery && V.folderQuery.trim()) ? V.folderQuery : (V.query || '');
   }
@@ -547,6 +559,7 @@
   }
 
   function syncPublicHandles() {
+    window.APP_DATA = DATA;
     if (window.LabApp) {
       window.LabApp.DATA = DATA;
       window.LabApp.ST = ST;
@@ -616,6 +629,9 @@
   }
 
   function loadState() {
+    const ext = getExternalBaseline();
+    if (ext) DATA = ext;
+
     try {
       const saved = JSON.parse(localStorage.getItem(LS('state')) || 'null');
       if (saved && Array.isArray(saved.sheets)) {
@@ -676,6 +692,8 @@
   }
 
   function resetToBaseline() {
+    const ext = getExternalBaseline();
+    if (ext) DATA = ext;
     localStorage.removeItem(LS('state'));
     hydrateFromBaseline(false);
     const d = $('#dirty');
@@ -1042,7 +1060,10 @@
   }
 
   function createFolderUnder(parentId) {
-    const parentEntry = nodeById.get(parentId) || nodeById.get('thiet-bi-ip') || flatNodes[0];
+    const candidateEntry = nodeById.get(parentId);
+    const parentEntry = (candidateEntry && candidateEntry.node.id !== TRANSFER_FOLDER_ID)
+      ? candidateEntry
+      : (nodeById.get('thiet-bi-ip') || flatNodes[0]);
     const resolvedParentId = parentEntry ? parentEntry.node.id : 'thiet-bi-ip';
     const rawName = prompt(`Nhập tên thư mục mới trong "${parentEntry ? parentEntry.node.label : 'Thư mục'}":`);
     if (!rawName || !rawName.trim()) return;
@@ -1137,7 +1158,7 @@
     const sb = $('#sidebar');
     if (!sb) return;
 
-    const treeTargetParent = V.activeId || 'thiet-bi-ip';
+    const treeTargetParent = (V.activeId && V.activeId !== TRANSFER_FOLDER_ID) ? V.activeId : 'thiet-bi-ip';
 
     const renderNodes = (nodes, depth = 0) => {
       if (!Array.isArray(nodes) || !nodes.length) return '';
@@ -1408,7 +1429,7 @@
 
     $$('[data-open-node]', mainEl).forEach(btn => btn.addEventListener('click', () => openNodeInSheet(btn.getAttribute('data-open-node'))));
     $('#btnOverviewTransfer', mainEl)?.addEventListener('click', () => openTransferModal(null));
-    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder(V.activeId || 'thiet-bi-ip'));
+    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder('thiet-bi-ip'));
     $('#btnOverviewAddItem', mainEl)?.addEventListener('click', () => openAddItemModal(V.activeId));
     $('#btnOverviewSync', mainEl)?.addEventListener('click', () => { if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open(); });
     $('#btnOverviewExportAll', mainEl)?.addEventListener('click', () => exportAllXlsx('vat-tu-tai-san-all-sheets.xlsx'));
@@ -1824,7 +1845,10 @@
     });
 
     window.addEventListener('hashchange', () => { parseHash(); render(); });
-    window.addEventListener('lab:data-ready', e => { const next = (e && e.detail) || window.APP_DATA; if (next && Array.isArray(next.sheets)) setBaselineData(next); });
+    window.addEventListener('lab:data-ready', e => {
+      const next = (e && e.detail) || getExternalBaseline();
+      if (next && Array.isArray(next.sheets)) setBaselineData(next);
+    });
     window.addEventListener('sync:status', () => renderMain());
     window.addEventListener('lab:sync-state', () => renderMain());
     window.addEventListener('sync:updated', e => refreshFromSync(e && e.detail ? e.detail : null));
@@ -1849,7 +1873,8 @@
         const sEl = $('#appSub');
         if (tEl) tEl.textContent = CFG.title || 'Tài sản – Vật tư Truyền dẫn LAB';
         if (sEl) sEl.textContent = CFG.subtitle || '';
-        if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) DATA = window.APP_DATA;
+        const ext = getExternalBaseline();
+        if (ext && Array.isArray(ext.sheets)) DATA = ext;
         syncPublicHandles();
         loadState();
         parseHash();
@@ -1864,7 +1889,11 @@
       }
     };
 
-    if (window.__DATA_ALL_LOADED && window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) { finishBoot(); return; }
+    const initialExt = getExternalBaseline();
+    if (window.__DATA_ALL_LOADED && initialExt && Array.isArray(initialExt.sheets)) {
+      finishBoot();
+      return;
+    }
     const waitTimer = setTimeout(finishBoot, 600);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
