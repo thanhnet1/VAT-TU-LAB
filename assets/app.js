@@ -275,14 +275,26 @@
   }
 
   function getSyncStatusInfo() {
-    const role = localStorage.getItem('lab_user_role') || localStorage.getItem('sync_role') || '';
-    const username = localStorage.getItem('lab_username') || localStorage.getItem('sync_user') || '';
+    const role = localStorage.getItem('lab_user_role') || localStorage.getItem('sync_role') || localStorage.getItem('vat_tu_role') || '';
+    const username = localStorage.getItem('lab_username') || localStorage.getItem('sync_user') || localStorage.getItem('vat_tu_user') || '';
     const accountLabel = username ? `${username}${role ? ' (' + role + ')' : ''}` : 'Tự động đồng bộ';
     const btnSync = $('#btnSync');
-    const isConnected = !!(btnSync && !btnSync.classList.contains('sync-off') && !btnSync.classList.contains('sync-login'));
-    const syncText = btnSync && btnSync.querySelector('span')
-      ? btnSync.querySelector('span').textContent.trim()
-      : (isConnected ? 'Đã đồng bộ' : 'Chỉ trên máy');
+    const syncApi = window.Sync || {};
+    const hasCloudSession = !!(
+      syncApi.connected ||
+      syncApi.isConnected ||
+      syncApi.signedIn ||
+      syncApi.user ||
+      localStorage.getItem('lab_sync_token') ||
+      localStorage.getItem('sync_token') ||
+      localStorage.getItem('firebase_user')
+    );
+    const isConnected = !!(
+      hasCloudSession ||
+      (btnSync && !btnSync.classList.contains('sync-off') && !btnSync.classList.contains('sync-login'))
+    );
+    const btnText = btnSync && btnSync.querySelector('span') ? btnSync.querySelector('span').textContent.trim() : '';
+    const syncText = btnText || (isConnected ? 'Đã đồng bộ' : 'Chỉ trên máy');
     return { accountLabel, role, syncText, isConnected };
   }
 
@@ -772,13 +784,38 @@
     }
   }
 
+  function triggerCloudPush() {
+    const s = window.Sync;
+    if (!s) return;
+    if (typeof s.schedule === 'function') s.schedule(200);
+    else if (typeof s.push === 'function') s.push();
+    else if (typeof s.save === 'function') s.save();
+    else if (typeof s.syncNow === 'function') s.syncNow();
+  }
+
+  function triggerCloudPull() {
+    const s = window.Sync;
+    if (!s) return;
+    try {
+      if (typeof s.pull === 'function') {
+        const res = s.pull();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.fetch === 'function') {
+        const res = s.fetch();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.syncNow === 'function') {
+        s.syncNow();
+      }
+    } catch (_) {}
+  }
+
   function persist() {
     ST.dirty = true;
     ST.updatedAt = Date.now();
     const d = $('#dirty');
     if (d) d.hidden = false;
     saveLocal();
-    if (window.Sync && typeof window.Sync.schedule === 'function') window.Sync.schedule(200);
+    triggerCloudPush();
   }
 
   function resetToBaseline() {
@@ -789,7 +826,7 @@
     const d = $('#dirty');
     if (d) d.hidden = true;
     saveLocal();
-    if (window.Sync && typeof window.Sync.schedule === 'function') window.Sync.schedule(200);
+    triggerCloudPush();
   }
 
   const sheetById = id => (ST && ST.sheets ? ST.sheets.find(s => s.id === id) : null);
@@ -1521,7 +1558,10 @@
     $('#btnOverviewTransfer', mainEl)?.addEventListener('click', () => openTransferModal(null));
     $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder('thiet-bi-ip'));
     $('#btnOverviewAddItem', mainEl)?.addEventListener('click', () => openAddItemModal(V.activeId));
-    $('#btnOverviewSync', mainEl)?.addEventListener('click', () => { if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open(); });
+    $('#btnOverviewSync', mainEl)?.addEventListener('click', () => {
+      if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open();
+      else triggerCloudPull();
+    });
     $('#btnOverviewExportAll', mainEl)?.addEventListener('click', () => exportAllXlsx('vat-tu-tai-san-all-sheets.xlsx'));
   }
 
@@ -1771,14 +1811,24 @@
   }
 
   function refreshFromSync(remotePayload) {
-    if (remotePayload && typeof remotePayload === 'object') {
-      if (Array.isArray(remotePayload.sheets)) ST.sheets = clone(remotePayload.sheets);
-      if (remotePayload.customFolders && typeof remotePayload.customFolders === 'object') ST.customFolders = clone(remotePayload.customFolders);
-      else if (remotePayload.slips && remotePayload.slips._customFolders && typeof remotePayload.slips._customFolders === 'object') ST.customFolders = clone(remotePayload.slips._customFolders);
-      if (remotePayload.deletedFolders && typeof remotePayload.deletedFolders === 'object') ST.deletedFolders = clone(remotePayload.deletedFolders);
-      if (remotePayload.slips && typeof remotePayload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(remotePayload.slips));
-      if (typeof remotePayload.updatedAt === 'number' && remotePayload.updatedAt > 0) ST.updatedAt = remotePayload.updatedAt;
-      ST.dirty = false;
+    const payload = (remotePayload && remotePayload.data && typeof remotePayload.data === 'object')
+      ? remotePayload.data
+      : remotePayload;
+
+    if (payload && typeof payload === 'object') {
+      const remoteUpdated = Number(payload.updatedAt || payload.ts || 0);
+      const localUpdated = Number(ST.updatedAt || 0);
+      const shouldAcceptRemote = !ST.dirty || !remoteUpdated || !localUpdated || remoteUpdated >= localUpdated;
+
+      if (shouldAcceptRemote) {
+        if (Array.isArray(payload.sheets)) ST.sheets = clone(payload.sheets);
+        if (payload.customFolders && typeof payload.customFolders === 'object') ST.customFolders = clone(payload.customFolders);
+        else if (payload.slips && payload.slips._customFolders && typeof payload.slips._customFolders === 'object') ST.customFolders = clone(payload.slips._customFolders);
+        if (payload.deletedFolders && typeof payload.deletedFolders === 'object') ST.deletedFolders = clone(payload.deletedFolders);
+        if (payload.slips && typeof payload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
+        if (remoteUpdated > 0) ST.updatedAt = remoteUpdated;
+        ST.dirty = false;
+      }
     }
 
     syncStoreFromST();
@@ -1935,6 +1985,10 @@
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) triggerCloudPull();
+    });
+    window.addEventListener('online', () => triggerCloudPull());
     window.addEventListener('hashchange', () => { parseHash(); render(); });
     window.addEventListener('lab:data-ready', e => {
       const next = (e && e.detail) || getExternalBaseline();
@@ -1950,7 +2004,13 @@
     if (!window.Sync || typeof window.Sync.init !== 'function') return;
     try {
       const res = window.Sync.init(window.LabApp);
-      if (res && typeof res.then === 'function') res.then(() => { syncStoreFromST(); render(); }).catch(() => {});
+      const afterInit = () => {
+        syncStoreFromST();
+        triggerCloudPull();
+        render();
+      };
+      if (res && typeof res.then === 'function') res.then(afterInit).catch(afterInit);
+      else afterInit();
     } catch (_) {}
   }
 
@@ -1992,7 +2052,8 @@
   window.LabApp = {
     ver: BUILD, CFG, DATA, ST, V, esc, normalizeSource, sheetById, labelOf, isStock, stockRows, touch,
     saveLocal, persist, resetToBaseline, refresh: refreshFromSync, setData: setBaselineData,
-    toast, openAddItemModal, openTransferModal, deleteCustomFolder, getActiveSearchQuery
+    toast, openAddItemModal, openTransferModal, deleteCustomFolder, getActiveSearchQuery,
+    pullCloud: triggerCloudPull, pushCloud: triggerCloudPush
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
