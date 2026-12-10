@@ -10,12 +10,29 @@
   var DEFAULT_SOURCE = 'Không rõ nguồn';
   var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
 
+  var DEFAULT_FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyAzE8Eb7Jd2j2FTt6nVw3gJ57ENBV-soeA',
+    authDomain: 'minigame-8a94c.firebaseapp.com',
+    databaseURL: 'https://minigame-8a94c-default-rtdb.asia-southeast1.firebasedatabase.app',
+    projectId: 'minigame-8a94c',
+    storageBucket: 'minigame-8a94c.firebasestorage.app',
+    messagingSenderId: '604735984087',
+    appId: '1:604735984087:web:83b5926e168efb02c6bb92',
+    measurementId: 'G-4FXBFBE74T'
+  };
+
+  var DEFAULT_AUTH_USERS = {
+    admin: { email: 'admin@minigame-8a94c.firebaseapp.com', role: 'admin' },
+    khach: { email: 'khach@minigame-8a94c.firebaseapp.com', role: 'guest' },
+    guest: { email: 'khach@minigame-8a94c.firebaseapp.com', role: 'guest' }
+  };
+
   var A = null, CS = null, ad = null;
   var S = {
     st: 'loading', user: null, M: null, since: null, inited: false, baseline: null,
     subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
     pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
-    remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null,
+    remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null, bootT: null,
     reconciling: false, loginShown: false
   };
   var COLS = ['rows', 'blocks', 'folders'];
@@ -148,16 +165,18 @@
     var fromGlobalSync = (window.LAB_SYNC_CONFIG && typeof window.LAB_SYNC_CONFIG === 'object') ? window.LAB_SYNC_CONFIG : {};
     var merged = Object.assign({}, fromAppSync, fromGlobalSync);
 
-    var fbCfg = merged.firebase || appCfg.firebase || window.FIREBASE_CONFIG || null;
-    if (fbCfg && typeof fbCfg === 'object' && fbCfg.projectId) {
+    var rawFb = merged.firebase || appCfg.firebase || window.FIREBASE_CONFIG || window.firebaseConfig || null;
+    var fbCfg = Object.assign({}, DEFAULT_FIREBASE_CONFIG, (rawFb && typeof rawFb === 'object') ? rawFb : {});
+
+    if (merged.server && merged.server.url && !rawFb) {
+      merged.provider = 'server';
+    } else {
       merged.firebase = fbCfg;
-      if (!merged.provider || merged.provider === 'auto') merged.provider = 'firebase';
-    } else if (merged.server && merged.server.url) {
-      if (!merged.provider || merged.provider === 'auto') merged.provider = 'server';
+      merged.provider = 'firebase';
     }
 
     if (!merged.workspace) {
-      merged.workspace = (appCfg && appCfg.sync && appCfg.sync.workspace) || 'lab-xvt';
+      merged.workspace = (appCfg && appCfg.sync && appCfg.sync.workspace) || fbCfg.projectId || 'lab-xvt';
     }
     return merged;
   }
@@ -400,7 +419,11 @@
   }
 
   function setState(st) {
-    S.st = st === 'off' ? 'loading' : st;
+    if (st !== 'loading') {
+      clearTimeout(S.bootT);
+      S.bootT = null;
+    }
+    S.st = st === 'off' ? 'login' : st;
     var b = $('#btnSync');
     if (b) {
       var map = {
@@ -708,6 +731,7 @@
       if (ok) changed++;
     });
     if (maxDocUpd > maxUpd) S.since[col] = maxDocUpd;
+    S.lastOk = Date.now();
     saveMeta();
 
     if (changed) {
@@ -736,6 +760,9 @@
     if (!S.ready[col]) {
       S.ready[col] = true;
       maybeReconcile();
+    }
+    if (S.st === 'loading' && S.ready.rows && S.ready.blocks && S.ready.folders) {
+      setState('ok');
     }
     if (S.inited && !S.pushing && computeOps().length) {
       schedule(400);
@@ -882,8 +909,38 @@
     return String(c || 'lỗi không rõ');
   }
 
+  function withTimeout(promise, ms, label) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var t = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(new Error((label || 'Kết nối') + ' quá thời gian (' + Math.round(ms / 1000) + 's).'));
+      }, ms);
+      Promise.resolve(promise).then(
+        function (val) {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
+          resolve(val);
+        },
+        function (err) {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  function getAuthUsersMap() {
+    var cfgUsers = (A && A.CFG && A.CFG.authUsers) || (CS && CS.authUsers) || window.LAB_AUTH_USERS || {};
+    return Object.assign({}, DEFAULT_AUTH_USERS, cfgUsers);
+  }
+
   function firebaseAdapter() {
-    var cfg = CS.firebase;
+    var cfg = CS.firebase || DEFAULT_FIREBASE_CONFIG;
     var base = CS.sdkBase || 'https://www.gstatic.com/firebasejs/10.12.2/';
     var auth = null, db = null, FS = null, AU = null, unsubs = [];
 
@@ -900,18 +957,32 @@
       needsEmail: false,
       errText: fbErr,
       init: function (cb) {
-        return Promise.all([
-          import(base + 'firebase-app.js'),
-          import(base + 'firebase-auth.js'),
-          import(base + 'firebase-firestore.js')
-        ]).then(function (m) {
+        return withTimeout(
+          Promise.all([
+            import(base + 'firebase-app.js'),
+            import(base + 'firebase-auth.js'),
+            import(base + 'firebase-firestore.js')
+          ]),
+          10000,
+          'Tải thư viện Firebase'
+        ).then(function (m) {
           var app = m[0].getApps().length ? m[0].getApp() : m[0].initializeApp(cfg);
           AU = m[1];
           FS = m[2];
           auth = AU.getAuth(app);
           db = FS.getFirestore(app);
 
+          var authResolved = false;
+          var authFallbackT = setTimeout(function () {
+            if (!authResolved) {
+              authResolved = true;
+              cb(null);
+            }
+          }, 5000);
+
           AU.onAuthStateChanged(auth, function (u) {
+            authResolved = true;
+            clearTimeout(authFallbackT);
             if (u) {
               var savedUser = localStorage.getItem('lab_username') || u.email || 'admin';
               if (!localStorage.getItem('lab_username')) localStorage.setItem('lab_username', savedUser);
@@ -921,12 +992,16 @@
             } else {
               cb(null);
             }
+          }, function () {
+            authResolved = true;
+            clearTimeout(authFallbackT);
+            cb(null);
           });
         });
       },
       signIn: function (usernameInput, pw) {
         var username = usernameInput.trim().toLowerCase();
-        var authUsers = (A && A.CFG && A.CFG.authUsers) || {};
+        var authUsers = getAuthUsersMap();
         var userInfo = authUsers[username];
 
         if (!userInfo) {
@@ -936,7 +1011,11 @@
         localStorage.setItem('lab_user_role', userInfo.role);
         localStorage.setItem('lab_username', username);
 
-        return AU.signInWithEmailAndPassword(auth, userInfo.email, pw);
+        return withTimeout(
+          AU.signInWithEmailAndPassword(auth, userInfo.email, pw),
+          12000,
+          'Đăng nhập'
+        );
       },
       signOut: function () {
         localStorage.removeItem('lab_user_role');
@@ -997,7 +1076,7 @@
             Object.assign({}, op.data, { upd: FS.serverTimestamp(), by: by })
           );
         });
-        return batch.commit();
+        return withTimeout(batch.commit(), 12000, 'Ghi dữ liệu đồng bộ');
       },
       exists: function (colName, id) {
         return FS.getDoc(FS.doc(db, 'workspaces', ws(), colName, id)).then(function (s) { return s.exists(); });
@@ -1044,9 +1123,7 @@
     var p = $('#syncPanel');
     if (!p) return;
     var h = '';
-    if (!enabled()) {
-      h = '<p><b>Đang chờ cấu hình đồng bộ đám mây</b>.</p>';
-    } else if (!S.user) {
+    if (!S.user) {
       h = '<p>Đăng nhập bằng tên để đồng bộ giữa các thiết bị (Nhập <b>admin</b> hoặc <b>khach</b>).</p>' +
         '<form id="syLogin" class="sy-form">' +
         '<label class="fld"><span>Tên đăng nhập (admin / khach)</span><input type="text" id="syEmail" autocomplete="username" placeholder="admin" required></label>' +
@@ -1167,7 +1244,7 @@
       });
 
       if (!enabled()) {
-        setState('loading');
+        setState('login');
         return;
       }
 
@@ -1184,6 +1261,19 @@
 
       ad = firebaseAdapter();
       setState('loading');
+
+      clearTimeout(S.bootT);
+      S.bootT = setTimeout(function () {
+        if (S.st === 'loading') {
+          if (!S.user) {
+            setState('login');
+          } else {
+            S.lastOk = S.lastOk || Date.now();
+            setState('ok');
+          }
+        }
+      }, 12000);
+
       Promise.resolve(ad.init(onUser)).catch(function (e) {
         S.err = 'Không tải được thư viện đồng bộ: ' + ((e && e.message) || e) + ' (kiểm tra mạng / cấu hình).';
         setState('error');
