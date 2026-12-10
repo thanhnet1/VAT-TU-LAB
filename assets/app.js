@@ -1,5 +1,6 @@
 /* =====================================================================
    assets/app.js – VẬT TƯ – TÀI SẢN
+   - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
@@ -19,6 +20,95 @@
   const TRANSFER_FOLDER_LABEL = 'VT-TS điều chuyển';
   const STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
 
+  const DEFAULT_TREE_MENU = [
+    {
+      id: 'truyen-dan-thiet-bi',
+      label: 'Truyền dẫn & Thiết bị',
+      icon: '📡',
+      allowCreate: true,
+      defaultGroup: 0,
+      children: [
+        {
+          id: 'thiet-bi-ip',
+          label: 'Thiết bị IP',
+          icon: '🖧',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-quang-wdm',
+          label: 'Thiết bị Quang / WDM',
+          icon: '💡',
+          allowCreate: true,
+          children: [
+            { id: 'xtc10', label: 'XTC10', icon: '📄', matchKeywords: ['xtc10', 'xtc-10'] },
+            { id: 'mtc9', label: 'MTC9', icon: '📄', matchKeywords: ['mtc9', 'mtc-9'] },
+            { id: 'otc9', label: 'OTC9', icon: '📄', matchKeywords: ['otc9', 'otc-'] },
+            { id: 'ciena-5430', label: 'Ciena 5430 / 6500T', icon: '📄', matchKeywords: ['5430', '6500t', '6500'] },
+            { id: 'ciena-ome', label: 'Ciena OME', icon: '📄', matchKeywords: ['ome'] },
+            { id: 'ciena-bb', label: 'Ciena BB', icon: '📄', matchKeywords: ['ciena bb', 'bb'] },
+            { id: 'nokia-bb', label: 'Nokia BB', icon: '📄', matchKeywords: ['nokia', 'bb1', '3kc'] },
+            { id: 'hw-6800', label: 'Huawei OSN 6800', icon: '📄', matchKeywords: ['6800', 'hw 6800', 'hw6800', 'pss16', 'pss-16', 'pss-64'] },
+            { id: 'hw-8800', label: 'Huawei OSN 8800', icon: '📄', matchKeywords: ['8800', 'hw 8800', 'hw8800', 'osn8800'] },
+            { id: 'hw-7500', label: 'Huawei OSN 7500', icon: '📄', matchKeywords: ['7500', 'hw 7500', 'hw7500'] },
+            { id: 'hw-3500', label: 'Huawei OSN 3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500'] },
+            { id: 'hw-3900', label: 'Huawei OSN 3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900'] },
+            { id: 'ribbon-ericson', label: 'Ribbon / Ericsson', icon: '📄', matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255'] }
+          ]
+        },
+        {
+          id: 'thiet-bi-vsat',
+          label: 'Thiết bị VSAT',
+          icon: '🛰',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-vo-tuyen',
+          label: 'Thiết bị Vô tuyến',
+          icon: '📶',
+          allowCreate: true,
+          children: []
+        }
+      ]
+    },
+    {
+      id: 'vat-tu-do-luong',
+      label: 'Vật tư Đo lường',
+      icon: '📏',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-sua-chua',
+      label: 'Vật tư Sửa chữa',
+      icon: '🛠',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-khong-ro-nguon-goc',
+      label: 'Vật tư Không rõ nguồn gốc',
+      icon: '❓',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'tai-san',
+      label: 'Tài sản',
+      icon: '🏛',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    }
+  ];
+
+  const RAW_CFG = window.APP_CONFIG || {};
+  const hasConfiguredTree = Array.isArray(RAW_CFG.treeMenu) && RAW_CFG.treeMenu.length > 0;
+
   const CFG = Object.assign({
     title: 'Tài sản – Vật tư Truyền dẫn LAB',
     subtitle: '',
@@ -33,8 +123,10 @@
     sheetLabels: {},
     colorMeaning: {},
     maxSearchResults: 400,
-    treeMenu: []
-  }, window.APP_CONFIG || {});
+    treeMenu: hasConfiguredTree ? RAW_CFG.treeMenu : DEFAULT_TREE_MENU
+  }, RAW_CFG, {
+    treeMenu: hasConfiguredTree ? RAW_CFG.treeMenu : DEFAULT_TREE_MENU
+  });
 
   const SRC_LIST = Array.isArray(CFG.sourceOptions) && CFG.sourceOptions.length
     ? CFG.sourceOptions
@@ -190,7 +282,7 @@
     const isConnected = !!(btnSync && !btnSync.classList.contains('sync-off') && !btnSync.classList.contains('sync-login'));
     const syncText = btnSync && btnSync.querySelector('span')
       ? btnSync.querySelector('span').textContent.trim()
-      : (isConnected ? 'Đã đồng bộ' : 'Đang kết nối');
+      : (isConnected ? 'Đã đồng bộ' : 'Chỉ trên máy');
     return { accountLabel, role, syncText, isConnected };
   }
 
@@ -308,7 +400,7 @@
       isDynamicGroup: true,
       allowCreate: false,
       children: [],
-      matchKeywords: ['vt-ts dieu chuyen', 'dieu chuyen', 'bbbg', 'pxk', 'ban giao']
+      matchKeywords: ['vt-ts dieu chuyen', 'bbbg', 'pxk', 'ban giao']
     };
   }
 
@@ -360,7 +452,11 @@
   let nodeById = new Map();
 
   function rebuildTreeIndex() {
-    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent);
+    const sourceTree = (Array.isArray(window.APP_CONFIG?.treeMenu) && window.APP_CONFIG.treeMenu.length)
+      ? window.APP_CONFIG.treeMenu
+      : CFG.treeMenu;
+    CFG.treeMenu = insertTransferNextToAsset(sourceTree);
+    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu, customFoldersByParent);
     flatNodes = flattenTree(activeTree);
     nodeById = new Map(flatNodes.map(item => [item.node.id, item]));
   }
@@ -389,7 +485,7 @@
     if (nodeById.has(raw)) return raw;
     if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
     const f = fold(raw);
-    if (f.includes('dieu chuyen') || f === TRANSFER_FOLDER_ID) return TRANSFER_FOLDER_ID;
+    if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (CFG.blockRouteMap) {
       for (const [k, targetId] of Object.entries(CFG.blockRouteMap)) {
         if ((f === fold(k) || f.includes(fold(k))) && nodeById.has(targetId)) return targetId;
@@ -409,7 +505,7 @@
     const v = rowNorm.v || [];
     const blob = fold(`${blockTitle} ${v[2] || ''} ${v[3] || ''} ${v[4] || ''} ${v[5] || ''} ${v[6] || ''} ${v[7] || ''}`);
 
-    if (bt.includes('dieu chuyen')) return TRANSFER_FOLDER_ID;
+    if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (bt === 'xtc10') return 'xtc10';
     if (bt === 'mtc9') return 'mtc9';
     if (bt === 'otc9') return 'otc9';
@@ -454,7 +550,7 @@
     if (sheetId === 'vt-do-kiem') return 'vat-tu-do-luong';
     if (sheetId === 'khong-ro-ng' || sheetId === 'hang-ton-kho' || sheetId === 'ton-kho-xvt-26-10-2026') return 'vat-tu-khong-ro-nguon-goc';
     if (rowNorm.src === 'Tài sản') return 'tai-san';
-    return flatNodes[0] ? flatNodes[0].node.id : 'truyen-dan-thiet-bi';
+    return 'vat-tu-khong-ro-nguon-goc';
   }
 
   function dedupeRowArray(rows, cols, sheetId, seenSet = new Set()) {
@@ -528,15 +624,9 @@
   };
 
   function getExternalBaseline() {
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) {
-      return window.APP_DATA;
-    }
-    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets) && window.LAB_DATA.sheets.length) {
-      return window.LAB_DATA;
-    }
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) return window.APP_DATA;
-    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets)) return window.LAB_DATA;
-    return null;
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) return window.APP_DATA;
+    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets) && window.LAB_DATA.sheets.length) return window.LAB_DATA;
+    return window.APP_DATA || window.LAB_DATA || null;
   }
 
   function getCurrentFolderQuery() {
@@ -1661,6 +1751,7 @@
   }
 
   function render() {
+    rebuildTreeIndex();
     syncPublicHandles();
     syncSearchInputs();
     renderSidebar();
