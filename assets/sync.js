@@ -13,7 +13,7 @@
   var A = null, CS = null, ad = null;
   var S = {
     st: 'off', user: null, M: null, since: null, inited: false, baseline: null,
-    subscribed: false, pushing: false, pulling: false, retry: 0, lastOk: 0, err: '',
+    subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
     pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
     remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null,
     reconciling: false, loginShown: false
@@ -115,10 +115,12 @@
   function rowSig(r) {
     var src = normSrc(r && (r.src || (r.v && r.v[0])), DEFAULT_SOURCE);
     var vec = normVec(r && r.v, src);
+    var st = String((r && r.status) || vec[7] || '');
+    vec[7] = st;
     return hash(stable([
       src,
       vec,
-      String((r && r.status) || vec[7] || ''),
+      st,
       nz(r && r.f),
       (r && r.p && r.p.length) ? r.p : null,
       nz(r && r.s)
@@ -140,8 +142,29 @@
 
   function enc(key) { return encodeURIComponent(key); }
 
+  function resolveSyncConfig() {
+    var appCfg = (A && A.CFG) || window.APP_CONFIG || {};
+    var fromAppSync = (appCfg && appCfg.sync && typeof appCfg.sync === 'object') ? appCfg.sync : {};
+    var fromGlobalSync = (window.LAB_SYNC_CONFIG && typeof window.LAB_SYNC_CONFIG === 'object') ? window.LAB_SYNC_CONFIG : {};
+    var merged = Object.assign({}, fromAppSync, fromGlobalSync);
+
+    var fbCfg = merged.firebase || appCfg.firebase || window.FIREBASE_CONFIG || null;
+    if (fbCfg && typeof fbCfg === 'object' && fbCfg.projectId) {
+      merged.firebase = fbCfg;
+      if (!merged.provider || merged.provider === 'auto') merged.provider = 'firebase';
+    } else if (merged.server && merged.server.url) {
+      if (!merged.provider || merged.provider === 'auto') merged.provider = 'server';
+    }
+
+    if (!merged.workspace) {
+      merged.workspace = (appCfg && appCfg.sync && appCfg.sync.workspace) || 'lab-xvt';
+    }
+    return merged;
+  }
+
   function ws() {
-    return (CS && CS.workspace) || (window.APP_CONFIG && window.APP_CONFIG.sync && window.APP_CONFIG.sync.workspace) || 'lab-xvt';
+    var c = CS || resolveSyncConfig();
+    return (c && c.workspace) || 'lab-xvt';
   }
   function metaKey() { return ((A && A.CFG && A.CFG.storageKey) || 'vat-tu-tai-san-lab-v2') + ':sync:' + ws(); }
 
@@ -166,10 +189,10 @@
   }
 
   function enabled() {
-    var c = (CS && Object.keys(CS).length ? CS : (A && A.CFG && A.CFG.sync)) || {};
+    var c = resolveSyncConfig();
+    CS = c;
     if (c.provider === 'off' || c.autoSync === false) return false;
-    return !!((c.provider === 'firebase' && c.firebase && c.firebase.projectId) ||
-              (c.provider === 'server' && c.server && c.server.url));
+    return !!((c.firebase && c.firebase.projectId) || (c.server && c.server.url));
   }
 
   function deviceId() {
@@ -408,15 +431,16 @@
       S.inited = true;
       saveMeta();
     }
-    if (!S.subscribed && !S.inited && !S.reconciling) return;
     clearTimeout(S.pushT);
-    S.pushT = setTimeout(push, debounce);
+    S.pushT = setTimeout(function () {
+      if (!S.inited) S.inited = true;
+      push();
+    }, debounce);
   }
 
   function push() {
     if (localStorage.getItem('lab_user_role') === 'guest') return Promise.resolve();
     if (S.pushing || !ad || !S.user) return Promise.resolve();
-    if (!S.inited && !(S.ready.rows && S.ready.blocks && S.ready.folders)) return Promise.resolve();
 
     var ops = computeOps();
     S.pending = ops.length;
@@ -451,12 +475,14 @@
       S.lastOk = Date.now();
       S.err = '';
       S.pending = 0;
+      S.inited = true;
       if (A && A.ST) {
         A.ST.dirty = false;
         var dirtyEl = $('#dirty');
         if (dirtyEl) dirtyEl.hidden = true;
         if (A.saveLocal) A.saveLocal();
       }
+      saveMeta();
       setState('ok');
       emitEvent('sync:updated', { direction: 'push', at: S.lastOk });
       if (computeOps().length) schedule(300);
@@ -779,7 +805,7 @@
 
   function startPollLoop() {
     clearInterval(S.pollT);
-    var ms = Number(CS && CS.pollIntervalMs) || 12000;
+    var ms = Number(CS && CS.pollIntervalMs) || 10000;
     if (ms < 4000) ms = 4000;
     S.pollT = setInterval(function () {
       if (!document.hidden && ad && S.user && S.subscribed && !S.pushing && typeof ad.pollNow === 'function') {
@@ -843,7 +869,7 @@
     if (ad && typeof ad.pollNow === 'function') {
       ad.pollNow(onDocs);
     }
-    if (S.inited) schedule(300);
+    schedule(300);
     if ($('#syncPanel')) renderPanel();
     applyRoleUI();
   }
@@ -1098,7 +1124,7 @@
     try {
       if (A) return;
       A = app;
-      CS = Object.assign({}, (A && A.CFG && A.CFG.sync) || {}, window.LAB_SYNC_CONFIG || {});
+      CS = resolveSyncConfig();
 
       var root = $('#modalRoot') || document.body;
       if (!root.id) {
