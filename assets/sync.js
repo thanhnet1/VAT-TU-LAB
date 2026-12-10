@@ -22,8 +22,9 @@
   };
 
   var DEFAULT_AUTH_USERS = {
-    admin: { email: 'admin@lab.com', role: 'admin' },
-    khach: { email: 'khach@lab.com', role: 'guest' },
+    admin: { email: 'admin@lab.com', role: 'admin', password: 'Admin@123456' },
+    khach: { email: 'khach@lab.com', role: 'guest', password: '123456' },
+    guest: { email: 'khach@lab.com', role: 'guest', password: '123456' }
   };
 
   var A = null, CS = null, ad = null;
@@ -1007,11 +1008,12 @@
           return Promise.reject(new Error("Tên đăng nhập không tồn tại! Chỉ dùng 'admin' hoặc 'khach'."));
         }
 
+        var passwordToUse = pw || userInfo.password || '';
         localStorage.setItem('lab_user_role', userInfo.role);
         localStorage.setItem('lab_username', username);
 
         return withTimeout(
-          AU.signInWithEmailAndPassword(auth, userInfo.email, pw),
+          AU.signInWithEmailAndPassword(auth, userInfo.email, passwordToUse),
           12000,
           'Đăng nhập'
         );
@@ -1126,7 +1128,7 @@
       h = '<p>Đăng nhập bằng tên để đồng bộ giữa các thiết bị (Nhập <b>admin</b> hoặc <b>khach</b>).</p>' +
         '<form id="syLogin" class="sy-form">' +
         '<label class="fld"><span>Tên đăng nhập (admin / khach)</span><input type="text" id="syEmail" autocomplete="username" placeholder="admin" required></label>' +
-        '<label class="fld"><span>Mật khẩu</span><input type="password" id="syPass" autocomplete="current-password" required></label>' +
+        '<label class="fld"><span>Mật khẩu</span><input type="password" id="syPass" autocomplete="current-password" placeholder="Admin@123456 hoặc 123456" required></label>' +
         '<div class="sy-err" id="syErr">' + esc(S.err || '') + '</div>' +
         '<div class="sy-btns"><button class="tbtn primary" type="submit">Đăng nhập</button>' +
         '<button class="tbtn" type="button" data-sy="close">Để sau</button></div></form>';
