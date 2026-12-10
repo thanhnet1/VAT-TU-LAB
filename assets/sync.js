@@ -8,12 +8,12 @@
   var BUILD = '2026.11.23-2';
   var SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   var DEFAULT_SOURCE = 'Không rõ nguồn';
-  var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú'];
+  var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
 
   var A = null, CS = null, ad = null;
   var S = {
     st: 'off', user: null, M: null, since: null, inited: false, baseline: null,
-    subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
+    subscribed: false, pushing: false, pulling: false, retry: 0, lastOk: 0, err: '',
     pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
     remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null,
     reconciling: false, loginShown: false
@@ -66,7 +66,8 @@
         String(arr[3] || ''),
         String(arr[4] || ''),
         String(arr[5] || ''),
-        String(arr[6] || '')
+        String(arr[6] || ''),
+        String(arr[7] || '')
       ];
     }
     return [
@@ -76,7 +77,8 @@
       String(arr[3] || ''),
       String(arr[1] || ''),
       String(arr[4] || ''),
-      String(arr[5] || '')
+      String(arr[5] || ''),
+      String(arr[7] || '')
     ];
   }
 
@@ -116,6 +118,7 @@
     return hash(stable([
       src,
       vec,
+      String((r && r.status) || vec[7] || ''),
       nz(r && r.f),
       (r && r.p && r.p.length) ? r.p : null,
       nz(r && r.s)
@@ -156,7 +159,8 @@
         ver: (A && A.DATA && A.DATA.meta && A.DATA.meta.version) || '',
         since: S.since,
         M: S.M,
-        inited: S.inited
+        inited: S.inited,
+        lastOk: S.lastOk
       }));
     } catch (e) { }
   }
@@ -229,6 +233,8 @@
     var r = e.row;
     var src = normSrc(r.src || (r.v && r.v[0]), DEFAULT_SOURCE);
     var vec = normVec(r.v, src);
+    var st = String(r.status || vec[7] || '');
+    vec[7] = st;
     return {
       rid: r.i,
       sid: e.s.id,
@@ -236,6 +242,7 @@
       r: r.r || 0,
       ct: r.ct || 0,
       src: src,
+      status: st,
       v: vec,
       f: nz(r.f),
       p: (r.p && r.p.length) ? r.p.slice() : null,
@@ -396,17 +403,20 @@
 
   function schedule(delay) {
     var debounce = delay == null ? (Number(CS && CS.debounceMs) || 250) : delay;
-    if (!A || !ad || !S.user || !S.subscribed || (!S.inited && !S.reconciling)) {
-      if (ad && S.user && !S.inited) setState(S.st);
-      return;
+    if (!A || !ad || !S.user) return;
+    if (!S.inited && S.ready.rows && S.ready.blocks && S.ready.folders) {
+      S.inited = true;
+      saveMeta();
     }
+    if (!S.subscribed && !S.inited && !S.reconciling) return;
     clearTimeout(S.pushT);
     S.pushT = setTimeout(push, debounce);
   }
 
   function push() {
     if (localStorage.getItem('lab_user_role') === 'guest') return Promise.resolve();
-    if (S.pushing || !ad || !S.user || !S.subscribed || !S.inited) return Promise.resolve();
+    if (S.pushing || !ad || !S.user) return Promise.resolve();
+    if (!S.inited && !(S.ready.rows && S.ready.blocks && S.ready.folders)) return Promise.resolve();
 
     var ops = computeOps();
     S.pending = ops.length;
@@ -465,7 +475,7 @@
       ad.pollNow(onDocs);
     }
   }
-  function active() { return !!(ad && S.user && S.subscribed && S.inited); }
+  function active() { return !!(ad && S.user && S.subscribed); }
 
   function retryLater() {
     clearTimeout(S.retryT);
@@ -529,10 +539,13 @@
 
     var src = normSrc(data.src || (data.v && data.v[0]), DEFAULT_SOURCE);
     var vec = normVec(data.v, src);
+    var st = String(data.status || vec[7] || '');
+    vec[7] = st;
 
     if (cur) {
       var r = cur.row;
       r.src = src;
+      r.status = st;
       r.v = vec;
       delete r.c; delete r.x; delete r.n;
       ['f', 's'].forEach(function (k) { if (nz(data[k])) r[k] = clone(data[k]); else delete r[k]; });
@@ -547,6 +560,7 @@
         i: rid,
         ct: data.ct || 0,
         src: src,
+        status: st,
         v: vec
       };
       if (nz(data.f)) row.f = clone(data.f);
@@ -673,8 +687,11 @@
 
     if (changed) {
       S.changed = (S.changed || 0) + changed;
-      if (A && A.ST) A.ST.dirty = false;
-      if (typeof A.refresh === 'function') {
+      if (A && A.ST) {
+        A.ST.dirty = false;
+        A.ST.updatedAt = Date.now();
+      }
+      if (A && typeof A.refresh === 'function') {
         A.refresh({
           sheets: A.ST ? A.ST.sheets : undefined,
           customFolders: A.ST ? A.ST.customFolders : undefined,
@@ -708,7 +725,15 @@
         S.applyT = setTimeout(tryRender, 1500);
         return;
       }
-      if (A && typeof A.refresh === 'function') A.refresh();
+      if (A && typeof A.refresh === 'function') {
+        A.refresh({
+          sheets: A.ST ? A.ST.sheets : undefined,
+          customFolders: A.ST ? A.ST.customFolders : undefined,
+          deletedFolders: A.ST ? A.ST.deletedFolders : undefined,
+          slips: A.ST ? A.ST.slips : undefined,
+          updatedAt: (A.ST && A.ST.updatedAt) || Date.now()
+        });
+      }
       applyRoleUI();
     }, 150);
   }
@@ -730,7 +755,10 @@
     }
     S.inited = true;
     S.reconciling = false;
+    S.lastOk = Date.now();
+    S.err = '';
     saveMeta();
+    if (S.st === 'loading') setState(ops.length ? 'syncing' : 'ok');
     push();
   }
 
@@ -751,8 +779,8 @@
 
   function startPollLoop() {
     clearInterval(S.pollT);
-    var ms = Number(CS && CS.pollIntervalMs) || 15000;
-    if (ms < 5000) ms = 5000;
+    var ms = Number(CS && CS.pollIntervalMs) || 12000;
+    if (ms < 4000) ms = 4000;
     S.pollT = setInterval(function () {
       if (!document.hidden && ad && S.user && S.subscribed && !S.pushing && typeof ad.pollNow === 'function') {
         ad.pollNow(onDocs);
@@ -788,6 +816,7 @@
           S.err = '';
           setState(S.pending ? 'syncing' : 'ok');
         }
+        saveMeta();
       }
     );
   }
@@ -833,10 +862,10 @@
     var base = CS.sdkBase || 'https://www.gstatic.com/firebasejs/10.12.2/';
     var auth = null, db = null, FS = null, AU = null, unsubs = [];
 
-    function buildColQuery(name, sinceMs) {
+    function buildColQuery(name, sinceMs, forceFull) {
       var colRef = FS.collection(db, 'workspaces', ws(), name);
-      if (sinceMs && sinceMs > 2000) {
-        return FS.query(colRef, FS.where('upd', '>', FS.Timestamp.fromMillis(sinceMs - 2000)));
+      if (!forceFull && sinceMs && sinceMs > 2000) {
+        return FS.query(colRef, FS.where('upd', '>=', FS.Timestamp.fromMillis(sinceMs - 2000)));
       }
       return FS.query(colRef);
     }
@@ -859,8 +888,11 @@
 
           AU.onAuthStateChanged(auth, function (u) {
             if (u) {
-              cb({ id: u.uid, name: localStorage.getItem('lab_username') || u.email });
-              setTimeout(applyRoleUI, 300);
+              var savedUser = localStorage.getItem('lab_username') || u.email || 'admin';
+              if (!localStorage.getItem('lab_username')) localStorage.setItem('lab_username', savedUser);
+              if (!localStorage.getItem('lab_user_role')) localStorage.setItem('lab_user_role', 'admin');
+              cb({ id: u.uid, name: savedUser });
+              setTimeout(applyRoleUI, 200);
             } else {
               cb(null);
             }
@@ -892,7 +924,7 @@
         o.unsubscribe();
         COLS.forEach(function (name) {
           var sinceMs = (since && since[name]) || 0;
-          var q = buildColQuery(name, sinceMs);
+          var q = buildColQuery(name, sinceMs, false);
 
           unsubs.push(FS.onSnapshot(q, function (snap) {
             var docs = [];
@@ -913,8 +945,7 @@
         var handler = typeof onDocsCb === 'function' ? onDocsCb : onDocs;
         if (!db || typeof handler !== 'function') return;
         COLS.forEach(function (name) {
-          var sinceMs = (S.since && S.since[name]) || 0;
-          var q = buildColQuery(name, sinceMs);
+          var q = buildColQuery(name, 0, true);
           FS.getDocs(q).then(function (snap) {
             var docs = [];
             snap.forEach(function (d) {
@@ -960,15 +991,11 @@
   function openPanel() {
     var root = $('#mdSync');
     if (!root) {
-      var mRoot = $('#modalRoot');
-      if (mRoot) {
-        root = document.createElement('div');
-        root.id = 'mdSync';
-        mRoot.appendChild(root);
-        bindPanel();
-      } else {
-        return;
-      }
+      var mRoot = $('#modalRoot') || document.body;
+      root = document.createElement('div');
+      root.id = 'mdSync';
+      mRoot.appendChild(root);
+      bindPanel();
     }
     root.innerHTML =
       '<div class="modal-back sync-back"><div class="modal modal-sync" role="dialog" aria-modal="true" aria-label="Đồng bộ">' +
@@ -1073,8 +1100,14 @@
       A = app;
       CS = Object.assign({}, (A && A.CFG && A.CFG.sync) || {}, window.LAB_SYNC_CONFIG || {});
 
-      var root = $('#modalRoot');
-      if (root && !$('#mdSync')) {
+      var root = $('#modalRoot') || document.body;
+      if (!root.id) {
+        var mRoot = document.createElement('div');
+        mRoot.id = 'modalRoot';
+        root.appendChild(mRoot);
+        root = mRoot;
+      }
+      if (!$('#mdSync')) {
         var d = document.createElement('div');
         d.id = 'mdSync';
         root.appendChild(d);
@@ -1118,6 +1151,7 @@
       S.since = (m && m.since && typeof m.since === 'object') ? m.since : { rows: 0, blocks: 0, folders: 0 };
       S.M = (m && m.M && typeof m.M === 'object') ? m.M : { rows: {}, blocks: {}, folders: {} };
       S.inited = m ? !!m.inited : false;
+      S.lastOk = (m && Number(m.lastOk)) || 0;
       COLS.forEach(function (c) {
         if (!S.M[c]) S.M[c] = {};
         if (S.since[c] == null) S.since[c] = 0;
