@@ -22,9 +22,8 @@
   };
 
   var DEFAULT_AUTH_USERS = {
-    admin: { email: 'admin@minigame-8a94c.firebaseapp.com', role: 'admin' },
-    khach: { email: 'khach@minigame-8a94c.firebaseapp.com', role: 'guest' },
-    guest: { email: 'khach@minigame-8a94c.firebaseapp.com', role: 'guest' }
+    admin: { email: 'admin@lab.com', role: 'admin' },
+    khach: { email: 'khach@lab.com', role: 'guest' },
   };
 
   var A = null, CS = null, ad = null;
