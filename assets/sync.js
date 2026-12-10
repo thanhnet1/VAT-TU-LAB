@@ -12,7 +12,7 @@
 
   var A = null, CS = null, ad = null;
   var S = {
-    st: 'off', user: null, M: null, since: null, inited: false, baseline: null,
+    st: 'loading', user: null, M: null, since: null, inited: false, baseline: null,
     subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
     pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
     remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null,
@@ -400,11 +400,10 @@
   }
 
   function setState(st) {
-    S.st = st;
+    S.st = st === 'off' ? 'loading' : st;
     var b = $('#btnSync');
     if (b) {
       var map = {
-        off: ['☁', 'Chỉ trên máy', 'off'],
         login: ['🔒', 'Đăng nhập', 'login'],
         syncing: ['🔄', 'Đang đồng bộ…', 'syncing'],
         ok: ['☁✓', 'Đã đồng bộ', 'ok'],
@@ -412,8 +411,8 @@
         error: ['⚠', 'Lỗi đồng bộ', 'bad'],
         loading: ['🔄', 'Đang kết nối…', 'syncing']
       };
-      var m = map[st] || map.off;
-      var n = S.pending > 0 && (st === 'offline' || st === 'error') ? ' (' + S.pending + ')' : '';
+      var m = map[S.st] || map.loading;
+      var n = S.pending > 0 && (S.st === 'offline' || S.st === 'error') ? ' (' + S.pending + ')' : '';
       b.className = 'btn ghost sync-' + m[2];
       b.innerHTML = '<i>' + m[0] + '</i> <span>' + m[1] + n + '</span>';
       b.title = 'Đồng bộ: ' + m[1] + (S.lastOk ? ' – lần cuối ' + new Date(S.lastOk).toLocaleTimeString('vi-VN') : '') + (S.err ? '\n' + S.err : '');
@@ -1046,7 +1045,7 @@
     if (!p) return;
     var h = '';
     if (!enabled()) {
-      h = '<p><b>Hiện dữ liệu chỉ lưu trên máy này</b>.</p>';
+      h = '<p><b>Đang chờ cấu hình đồng bộ đám mây</b>.</p>';
     } else if (!S.user) {
       h = '<p>Đăng nhập bằng tên để đồng bộ giữa các thiết bị (Nhập <b>admin</b> hoặc <b>khach</b>).</p>' +
         '<form id="syLogin" class="sy-form">' +
@@ -1168,7 +1167,7 @@
       });
 
       if (!enabled()) {
-        setState('off');
+        setState('loading');
         return;
       }
 
