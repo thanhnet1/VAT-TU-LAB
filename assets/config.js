@@ -1,1149 +1,131 @@
 /* =====================================================================
-   assets/sync.js – ĐỒNG BỘ DỮ LIỆU ĐA THIẾT BỊ & PHÂN QUYỀN (Admin vs Guest)
-   Phiên bản: 2026.11.23-2
+   assets/config.js – CẤU HÌNH VẬT TƯ – TÀI SẢN TRUYỀN DẪN LAB
    ===================================================================== */
 (function () {
   'use strict';
 
-  var BUILD = '2026.11.23-2';
-  var SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
-  var DEFAULT_SOURCE = 'Không rõ nguồn';
-  var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú'];
-
-  var A = null, CS = null, ad = null;
-  var S = {
-    st: 'off', user: null, M: null, since: null, inited: false, baseline: null,
-    subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
-    pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
-    remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null,
-    reconciling: false, loginShown: false
-  };
-  var COLS = ['rows', 'blocks', 'folders'];
-
-  function $(s, el) { return (el || document).querySelector(s); }
-  function esc(s) {
-    return A && typeof A.esc === 'function'
-      ? A.esc(s == null ? '' : s)
-      : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-  }
-  function clone(o) {
-    try { return JSON.parse(JSON.stringify(o)); } catch (e) { return o; }
-  }
-  function emitEvent(name, detail) {
-    try {
-      window.dispatchEvent(new CustomEvent(name, { detail: detail }));
-    } catch (e) {
-      try {
-        var ev = document.createEvent('Event');
-        ev.initEvent(name, true, true);
-        window.dispatchEvent(ev);
-      } catch (_) {}
-    }
-  }
-
-  function normSrc(val, fallback) {
-    if (A && typeof A.normalizeSource === 'function') return A.normalizeSource(val, fallback || DEFAULT_SOURCE);
-    var def = fallback || DEFAULT_SOURCE;
-    if (!val) return def;
-    var raw = String(val).trim();
-    var hit = SOURCE_OPTIONS.filter(function (x) { return x.toLowerCase() === raw.toLowerCase(); })[0];
-    return hit || def;
-  }
-
-  function normVec(v, fallbackSrc) {
-    var src = normSrc(fallbackSrc || (Array.isArray(v) ? v[0] : ''), DEFAULT_SOURCE);
-    var arr = Array.isArray(v) ? v.slice() : [];
-    var hasSrcFirst = arr.length >= 7 && SOURCE_OPTIONS.some(function (opt) {
-      return opt.toLowerCase() === String(arr[0] || '').trim().toLowerCase();
-    });
-    if (hasSrcFirst) {
-      return [
-        src,
-        String(arr[1] != null && arr[1] !== '' ? arr[1] : '1'),
-        String(arr[2] || ''),
-        String(arr[3] || ''),
-        String(arr[4] || ''),
-        String(arr[5] || ''),
-        String(arr[6] || '')
-      ];
-    }
-    return [
-      src,
-      String(arr[0] != null && arr[0] !== '' ? arr[0] : '1'),
-      String(arr[2] || ''),
-      String(arr[3] || ''),
-      String(arr[1] || ''),
-      String(arr[4] || ''),
-      String(arr[5] || '')
-    ];
-  }
-
-  function stable(v) {
-    if (v === undefined || v === null) return 'null';
-    if (typeof v !== 'object') return JSON.stringify(v);
-    if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
-    return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(v[k]); }).join(',') + '}';
-  }
-
-  function hash(str) {
-    var h1 = 0xdeadbeef, h2 = 0x41c6ce57, i, ch;
-    for (i = 0; i < str.length; i++) {
-      ch = str.charCodeAt(i);
-      h1 = Math.imul(h1 ^ ch, 2654435761);
-      h2 = Math.imul(h2 ^ ch, 1597334677);
-    }
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-  }
-
-  function nz(o) { return o && Object.keys(o).length ? o : null; }
-
-  function toMillis(updVal) {
-    if (!updVal) return 0;
-    if (typeof updVal === 'number') return isFinite(updVal) ? updVal : 0;
-    if (typeof updVal.toMillis === 'function') return updVal.toMillis();
-    if (typeof updVal.seconds === 'number') return (updVal.seconds * 1000) + Math.floor((updVal.nanoseconds || 0) / 1e6);
-    var parsed = Date.parse(updVal);
-    return isNaN(parsed) ? 0 : parsed;
-  }
-
-  function rowSig(r) {
-    var src = normSrc(r && (r.src || (r.v && r.v[0])), DEFAULT_SOURCE);
-    var vec = normVec(r && r.v, src);
-    return hash(stable([
-      src,
-      vec,
-      nz(r && r.f),
-      (r && r.p && r.p.length) ? r.p : null,
-      nz(r && r.s)
-    ]));
-  }
-
-  function blockSig() {
-    return hash(stable([STANDARD_COLS]));
-  }
-
-  function folderSig(f) {
-    return hash(stable([
-      String((f && f.parentId) || ''),
-      String((f && f.id) || ''),
-      String((f && f.label) || ''),
-      String((f && f.icon) || '📄')
-    ]));
-  }
-
-  function enc(key) { return encodeURIComponent(key); }
-
-  function ws() {
-    return (CS && CS.workspace) || (window.APP_CONFIG && window.APP_CONFIG.sync && window.APP_CONFIG.sync.workspace) || 'lab-xvt';
-  }
-  function metaKey() { return ((A && A.CFG && A.CFG.storageKey) || 'vat-tu-tai-san-lab-v2') + ':sync:' + ws(); }
-
-  function loadMeta() {
-    try {
-      var m = JSON.parse(localStorage.getItem(metaKey()) || 'null');
-      if (m && typeof m === 'object') return m;
-    } catch (e) { }
-    return null;
-  }
-
-  function saveMeta() {
-    try {
-      localStorage.setItem(metaKey(), JSON.stringify({
-        ver: (A && A.DATA && A.DATA.meta && A.DATA.meta.version) || '',
-        since: S.since,
-        M: S.M,
-        inited: S.inited
-      }));
-    } catch (e) { }
-  }
-
-  function enabled() {
-    var c = (CS && Object.keys(CS).length ? CS : (A && A.CFG && A.CFG.sync)) || {};
-    if (c.provider === 'off' || c.autoSync === false) return false;
-    return !!((c.provider === 'firebase' && c.firebase && c.firebase.projectId) ||
-              (c.provider === 'server' && c.server && c.server.url));
-  }
-
-  function deviceId() {
-    var k = ((A && A.CFG && A.CFG.storageKey) || 'vat-tu-tai-san-lab-v2') + ':device', v = null;
-    try {
-      v = localStorage.getItem(k);
-      if (!v) {
-        v = 'd' + Math.random().toString(36).slice(2, 8);
-        localStorage.setItem(k, v);
-      }
-    } catch (e) { v = 'dx'; }
-    return v;
-  }
-
-  function buildBaseline() {
-    var rows = new Map(), blocks = new Set();
-    var sheets = (A && A.DATA && A.DATA.sheets) || [];
-    sheets.forEach(function (s) {
-      (s.blocks || []).forEach(function (b, bi) {
-        blocks.add(s.id + '|' + b.title);
-        (b.rows || []).forEach(function (r) {
-          rows.set(s.id + ':' + bi + ':' + r.r, { sid: s.id, bt: b.title, sig: rowSig(r) });
-        });
-      });
-    });
-    return { rows: rows, blocks: blocks };
-  }
-
-  function localRows() {
-    var m = new Map();
-    var sheets = (A && A.ST && A.ST.sheets) || [];
-    sheets.forEach(function (s) {
-      (s.blocks || []).forEach(function (b, bi) {
-        (b.rows || []).forEach(function (r) {
-          if (r.i) m.set(r.i, { s: s, b: b, bi: bi, row: r });
-        });
-      });
-    });
-    return m;
-  }
-
-  function localFolders() {
-    var out = new Map();
-    var map = (A && A.ST && A.ST.customFolders) || {};
-    Object.keys(map).forEach(function (pid) {
-      var arr = Array.isArray(map[pid]) ? map[pid] : [];
-      arr.forEach(function (item) {
-        if (!item || !item.id) return;
-        out.set(item.id, {
-          id: item.id,
-          parentId: pid,
-          label: item.label || item.id,
-          icon: item.icon || '📄'
-        });
-      });
-    });
-    return out;
-  }
-
-  function rowData(e) {
-    var r = e.row;
-    var src = normSrc(r.src || (r.v && r.v[0]), DEFAULT_SOURCE);
-    var vec = normVec(r.v, src);
-    return {
-      rid: r.i,
-      sid: e.s.id,
-      bt: e.b.title,
-      r: r.r || 0,
-      ct: r.ct || 0,
-      src: src,
-      v: vec,
-      f: nz(r.f),
-      p: (r.p && r.p.length) ? r.p.slice() : null,
-      s: nz(r.s),
-      del: false
-    };
-  }
-
-  function computeOps() {
-    if (!S.baseline || !S.M || !A || !A.ST) return [];
-    var ops = [], base = S.baseline, lr = localRows(), lf = localFolders(), M = S.M;
-
-    if (!M.folders) M.folders = {};
-    if (!M.rows) M.rows = {};
-    if (!M.blocks) M.blocks = {};
-
-    lf.forEach(function (fObj, fid) {
-      var sig = folderSig(fObj);
-      if (M.folders[fid] !== sig) {
-        ops.push({
-          col: 'folders',
-          key: fid,
-          sig: sig,
-          data: {
-            id: fObj.id,
-            parentId: fObj.parentId,
-            label: fObj.label,
-            icon: fObj.icon,
-            del: false
-          }
-        });
-      }
-    });
-
-    var delMap = (A.ST && A.ST.deletedFolders) || {};
-    Object.keys(delMap).forEach(function (fid) {
-      if (!lf.has(fid) && M.folders[fid] !== 'DEL') {
-        var df = delMap[fid] || {};
-        ops.push({
-          col: 'folders',
-          key: fid,
-          sig: 'DEL',
-          data: {
-            id: fid,
-            parentId: df.parentId || '',
-            label: df.label || fid,
-            icon: '📄',
-            del: true
-          }
-        });
-      }
-    });
-
-    Object.keys(M.folders).forEach(function (fid) {
-      if (!lf.has(fid) && M.folders[fid] !== 'DEL') {
-        ops.push({
-          col: 'folders',
-          key: fid,
-          sig: 'DEL',
-          data: {
-            id: fid,
-            parentId: '',
-            label: fid,
-            icon: '📄',
-            del: true
-          }
-        });
-      }
-    });
-
-    lr.forEach(function (e, rid) {
-      var sig = rowSig(e.row), last = M.rows[rid];
-      var need = last !== undefined ? last !== sig : (!base.rows.has(rid) || base.rows.get(rid).sig !== sig);
-      if (need) ops.push({ col: 'rows', key: rid, sig: sig, data: rowData(e) });
-    });
-
-    base.rows.forEach(function (b, rid) {
-      if (!lr.has(rid) && M.rows[rid] !== 'DEL') {
-        ops.push({ col: 'rows', key: rid, sig: 'DEL', data: { rid: rid, sid: b.sid, bt: b.bt, del: true } });
-      }
-    });
-
-    Object.keys(M.rows).forEach(function (rid) {
-      if (!lr.has(rid) && !base.rows.has(rid) && M.rows[rid] !== 'DEL') {
-        ops.push({ col: 'rows', key: rid, sig: 'DEL', data: { rid: rid, sid: '', bt: '', del: true } });
-      }
-    });
-
-    (A.ST.sheets || []).forEach(function (s) {
-      (s.blocks || []).forEach(function (b) {
-        var key = s.id + '|' + b.title;
-        if (base.blocks.has(key)) return;
-        var sig = blockSig(b);
-        if (M.blocks[key] !== sig) {
-          ops.push({
-            col: 'blocks',
-            key: key,
-            sig: sig,
-            data: { sid: s.id, title: b.title, cols: STANDARD_COLS.slice(), ord: b.ord || 0, del: false }
-          });
+  var DEFAULT_TREE_MENU = [
+    {
+      id: 'truyen-dan-thiet-bi',
+      label: 'Truyền dẫn & Thiết bị',
+      icon: '📡',
+      allowCreate: true,
+      defaultGroup: 0,
+      children: [
+        {
+          id: 'thiet-bi-ip',
+          label: 'Thiết bị IP',
+          icon: '🖧',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-quang-wdm',
+          label: 'Thiết bị Quang / WDM',
+          icon: '💡',
+          allowCreate: true,
+          children: [
+            { id: 'xtc10', label: 'XTC10', icon: '📄', matchKeywords: ['xtc10', 'xtc-10'] },
+            { id: 'mtc9', label: 'MTC9', icon: '📄', matchKeywords: ['mtc9', 'mtc-9'] },
+            { id: 'otc9', label: 'OTC9', icon: '📄', matchKeywords: ['otc9', 'otc-'] },
+            { id: 'ciena-5430', label: 'Ciena 5430 / 6500T', icon: '📄', matchKeywords: ['5430', '6500t', '6500'] },
+            { id: 'ciena-ome', label: 'Ciena OME', icon: '📄', matchKeywords: ['ome'] },
+            { id: 'ciena-bb', label: 'Ciena BB', icon: '📄', matchKeywords: ['ciena bb', 'bb'] },
+            { id: 'nokia-bb', label: 'Nokia BB', icon: '📄', matchKeywords: ['nokia', 'bb1', '3kc'] },
+            { id: 'hw-6800', label: 'Huawei OSN 6800', icon: '📄', matchKeywords: ['6800', 'hw 6800', 'hw6800', 'pss16', 'pss-16', 'pss-64'] },
+            { id: 'hw-8800', label: 'Huawei OSN 8800', icon: '📄', matchKeywords: ['8800', 'hw 8800', 'hw8800', 'osn8800'] },
+            { id: 'hw-7500', label: 'Huawei OSN 7500', icon: '📄', matchKeywords: ['7500', 'hw 7500', 'hw7500'] },
+            { id: 'hw-3500', label: 'Huawei OSN 3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500'] },
+            { id: 'hw-3900', label: 'Huawei OSN 3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900'] },
+            { id: 'ribbon-ericson', label: 'Ribbon / Ericsson', icon: '📄', matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255'] },
+            { id: 'alcatel-1850-1830', label: 'Alcatel 1850/1830', icon: '📄', matchKeywords: ['alcatel 1850/1830', 'alcatel 1850', 'alcatel 1830', 'alcatel', '1850', '1830', '1660', '1662'] },
+            { id: 'truyen-dan-khac', label: 'Truyền dẫn khác', icon: '📄', matchKeywords: ['truyền dẫn khác', 'truyen dan khac'] }
+          ]
+        },
+        {
+          id: 'thiet-bi-vsat',
+          label: 'Thiết bị VSAT',
+          icon: '🛰',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-vo-tuyen',
+          label: 'Thiết bị Vô tuyến',
+          icon: '📶',
+          allowCreate: true,
+          children: []
         }
-      });
-    });
-
-    return ops;
-  }
-
-  function applyRoleUI() {
-    var currentRole = localStorage.getItem('lab_user_role');
-    var isGuest = currentRole === 'guest';
-    var btnEdit = $('#btnEdit');
-    if (btnEdit) btnEdit.style.display = isGuest ? 'none' : '';
-
-    document.querySelectorAll('#main button, #main .tbtn').forEach(function (el) {
-      var text = (el.textContent || '').toLowerCase();
-      var idClass = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
-      var isWriteAction = (text.includes('thêm') || text.includes('xoá') || text.includes('xóa') || text.includes('chuyển') || idClass.includes('admin')) && !text.includes('xem');
-      if (!isWriteAction) return;
-
-      if (isGuest) {
-        el.style.opacity = '0.35';
-        el.style.pointerEvents = 'none';
-        el.setAttribute('aria-disabled', 'true');
-        el.title = 'Tài khoản Khách chỉ có quyền xem.';
-      } else if (el.getAttribute('aria-disabled') === 'true') {
-        el.style.opacity = '';
-        el.style.pointerEvents = '';
-        el.removeAttribute('aria-disabled');
-        if (el.title === 'Tài khoản Khách chỉ có quyền xem.') el.title = '';
-      }
-    });
-  }
-
-  function setState(st) {
-    S.st = st;
-    var b = $('#btnSync');
-    if (b) {
-      var map = {
-        off: ['☁', 'Chỉ trên máy', 'off'],
-        login: ['🔒', 'Đăng nhập', 'login'],
-        syncing: ['🔄', 'Đang đồng bộ…', 'syncing'],
-        ok: ['☁✓', 'Đã đồng bộ', 'ok'],
-        offline: ['⚠', 'Chờ mạng', 'bad'],
-        error: ['⚠', 'Lỗi đồng bộ', 'bad'],
-        loading: ['🔄', 'Đang kết nối…', 'syncing']
-      };
-      var m = map[st] || map.off;
-      var n = S.pending > 0 && (st === 'offline' || st === 'error') ? ' (' + S.pending + ')' : '';
-      b.className = 'btn ghost sync-' + m[2];
-      b.innerHTML = '<i>' + m[0] + '</i> <span>' + m[1] + n + '</span>';
-      b.title = 'Đồng bộ: ' + m[1] + (S.lastOk ? ' – lần cuối ' + new Date(S.lastOk).toLocaleTimeString('vi-VN') : '') + (S.err ? '\n' + S.err : '');
-    }
-    var p = $('#syncPanel');
-    if (p) renderPanel();
-    applyRoleUI();
-    emitEvent('sync:status', { state: S.st, user: S.user, lastOk: S.lastOk, err: S.err });
-  }
-
-  function schedule(delay) {
-    var debounce = delay == null ? (Number(CS && CS.debounceMs) || 250) : delay;
-    if (!A || !ad || !S.user || !S.subscribed || (!S.inited && !S.reconciling)) {
-      if (ad && S.user && !S.inited) setState(S.st);
-      return;
-    }
-    clearTimeout(S.pushT);
-    S.pushT = setTimeout(push, debounce);
-  }
-
-  function push() {
-    if (localStorage.getItem('lab_user_role') === 'guest') return Promise.resolve();
-    if (S.pushing || !ad || !S.user || !S.subscribed || !S.inited) return Promise.resolve();
-
-    var ops = computeOps();
-    S.pending = ops.length;
-    if (!ops.length) {
-      if (S.st !== 'loading') setState('ok');
-      return Promise.resolve();
-    }
-
-    S.pushing = true;
-    setState('syncing');
-    var chunks = [];
-    for (var i = 0; i < ops.length; i += 250) chunks.push(ops.slice(i, i + 250));
-
-    return chunks.reduce(function (p, ch) {
-      return p.then(function () {
-        return ad.commit(ch.map(function (o) {
-          return { col: o.col, id: enc(o.key), data: o.data };
-        })).then(function () {
-          ch.forEach(function (o) {
-            if (!S.M[o.col]) S.M[o.col] = {};
-            S.M[o.col][o.key] = o.sig;
-            if (o.col === 'folders' && o.sig === 'DEL' && A && A.ST && A.ST.deletedFolders) {
-              delete A.ST.deletedFolders[o.key];
-            }
-          });
-          saveMeta();
-        });
-      });
-    }, Promise.resolve()).then(function () {
-      S.pushing = false;
-      S.retry = 0;
-      S.lastOk = Date.now();
-      S.err = '';
-      S.pending = 0;
-      if (A && A.ST) {
-        A.ST.dirty = false;
-        var dirtyEl = $('#dirty');
-        if (dirtyEl) dirtyEl.hidden = true;
-        if (A.saveLocal) A.saveLocal();
-      }
-      setState('ok');
-      emitEvent('sync:updated', { direction: 'push', at: S.lastOk });
-      if (computeOps().length) schedule(300);
-    }).catch(function (e) {
-      S.pushing = false;
-      S.err = ad.errText ? ad.errText(e) : String((e && e.message) || e);
-      S.pending = ops.length;
-      setState(navigator.onLine === false ? 'offline' : 'error');
-      retryLater();
-    });
-  }
-
-  function pushNow() { return push(); }
-  function pullNow() {
-    if (ad && S.user && typeof ad.pollNow === 'function') {
-      ad.pollNow(onDocs);
-    }
-  }
-  function active() { return !!(ad && S.user && S.subscribed && S.inited); }
-
-  function retryLater() {
-    clearTimeout(S.retryT);
-    S.retry++;
-    var wait = Math.min(60000, 3000 * Math.pow(2, Math.min(S.retry, 4)));
-    S.retryT = setTimeout(function () { push(); }, wait);
-  }
-
-  function ensureBlock(sid, title) {
-    var s = A.sheetById(sid);
-    if (!s) return null;
-    if (!Array.isArray(s.blocks)) s.blocks = [];
-    for (var i = 0; i < s.blocks.length; i++) {
-      if (s.blocks[i].title === title) {
-        s.blocks[i].cols = STANDARD_COLS.slice();
-        return s.blocks[i];
-      }
-    }
-    var b = { title: title, hr: 0, cols: STANDARD_COLS.slice(), rows: [], ord: 0 };
-    s.blocks.push(b);
-    return b;
-  }
-
-  function sortRuntimeBlocks(s) {
-    var base = (S.baseline && S.baseline.blocks) || new Set(), keep = [], rt = [];
-    s.blocks.forEach(function (b) { (base.has(s.id + '|' + b.title) ? keep : rt).push(b); });
-    rt.sort(function (a, b) { return (a.ord || 0) - (b.ord || 0) || (a.title < b.title ? -1 : 1); });
-    s.blocks.length = 0;
-    keep.concat(rt).forEach(function (b) { s.blocks.push(b); });
-  }
-
-  function placeNew(b, row) {
-    var k = b.rows.length;
-    while (k > 0 && b.rows[k - 1].ct && row.ct && b.rows[k - 1].ct > row.ct) k--;
-    b.rows.splice(k, 0, row);
-  }
-
-  function applyRow(d) {
-    var data = d.data || {}, rid = data.rid || d.id;
-    if (!rid) return false;
-    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
-    if (!S.M.rows) S.M.rows = {};
-
-    var rs = data.del ? 'DEL' : rowSig(data);
-    var idx = localRows(), cur = idx.get(rid);
-    var ls = cur ? rowSig(cur.row) : 'DEL';
-    var last = S.M.rows[rid], base = S.baseline && S.baseline.rows && S.baseline.rows.get(rid);
-    var dirty = last !== undefined ? last !== ls : (base ? base.sig !== ls : ls !== 'DEL');
-
-    if (rs === ls) { S.M.rows[rid] = rs; return false; }
-    if (dirty && S.inited && S.pushing) { S.conflicts++; return false; }
-
-    if (rs === 'DEL') {
-      if (cur) {
-        var k = cur.b.rows.indexOf(cur.row);
-        if (k >= 0) cur.b.rows.splice(k, 1);
-      }
-      S.M.rows[rid] = 'DEL';
-      return true;
-    }
-
-    var src = normSrc(data.src || (data.v && data.v[0]), DEFAULT_SOURCE);
-    var vec = normVec(data.v, src);
-
-    if (cur) {
-      var r = cur.row;
-      r.src = src;
-      r.v = vec;
-      delete r.c; delete r.x; delete r.n;
-      ['f', 's'].forEach(function (k) { if (nz(data[k])) r[k] = clone(data[k]); else delete r[k]; });
-      if (data.p && data.p.length) r.p = data.p.slice(); else delete r.p;
-      if (A.touch) A.touch(r);
-    } else {
-      var sid = data.sid || (A.ST && A.ST.sheets && A.ST.sheets[0] && A.ST.sheets[0].id);
-      var b = ensureBlock(sid, data.bt || sid);
-      if (!b) return false;
-      var row = {
-        r: data.r || 0,
-        i: rid,
-        ct: data.ct || 0,
-        src: src,
-        v: vec
-      };
-      if (nz(data.f)) row.f = clone(data.f);
-      if (nz(data.s)) row.s = clone(data.s);
-      if (data.p && data.p.length) row.p = data.p.slice();
-      placeNew(b, row);
-    }
-    S.M.rows[rid] = rs;
-    return true;
-  }
-
-  function applyBlock(d) {
-    var data = d.data || {};
-    if (data.del || !data.sid) return false;
-    var s = A.sheetById(data.sid);
-    if (!s) return false;
-    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
-    if (!S.M.blocks) S.M.blocks = {};
-
-    var key = data.sid + '|' + data.title, b = null, i;
-    for (i = 0; i < s.blocks.length; i++) if (s.blocks[i].title === data.title) b = s.blocks[i];
-    var changed = false;
-    if (!b) {
-      b = { title: data.title, hr: 0, cols: STANDARD_COLS.slice(), rows: [], ord: data.ord || 0 };
-      s.blocks.push(b);
-      changed = true;
-    } else if (blockSig(b) !== blockSig(data) || (data.ord && b.ord !== data.ord)) {
-      b.cols = STANDARD_COLS.slice();
-      b.ord = data.ord || b.ord;
-      changed = true;
-    }
-    sortRuntimeBlocks(s);
-    S.M.blocks[key] = blockSig(data);
-    return changed;
-  }
-
-  function applyFolder(d) {
-    var data = d.data || {};
-    var fid = data.id || d.id;
-    if (!fid) return false;
-    if (!S.M) S.M = { rows: {}, blocks: {}, folders: {} };
-    if (!S.M.folders) S.M.folders = {};
-    if (!A.ST.customFolders) A.ST.customFolders = {};
-
-    var pid = data.parentId || 'thiet-bi-ip';
-    var arr = Array.isArray(A.ST.customFolders[pid]) ? A.ST.customFolders[pid] : [];
-    var idx = arr.findIndex(function (x) { return x && x.id === fid; });
-
-    if (data.del) {
-      var removed = false;
-      if (idx >= 0) {
-        arr.splice(idx, 1);
-        if (arr.length) A.ST.customFolders[pid] = arr;
-        else delete A.ST.customFolders[pid];
-        removed = true;
-      } else {
-        Object.keys(A.ST.customFolders).forEach(function (k) {
-          var list = Array.isArray(A.ST.customFolders[k]) ? A.ST.customFolders[k] : [];
-          var i2 = list.findIndex(function (x) { return x && x.id === fid; });
-          if (i2 >= 0) {
-            list.splice(i2, 1);
-            if (list.length) A.ST.customFolders[k] = list;
-            else delete A.ST.customFolders[k];
-            removed = true;
-          }
-        });
-      }
-      if (A.ST.deletedFolders) delete A.ST.deletedFolders[fid];
-      S.M.folders[fid] = 'DEL';
-      return removed;
-    }
-
-    var folderObj = {
-      id: fid,
-      label: data.label || fid,
-      icon: data.icon || '📄',
-      isCustom: true,
-      isDynamicGroup: true,
-      allowCreate: true
-    };
-    var nextSig = folderSig({
-      id: folderObj.id,
-      parentId: pid,
-      label: folderObj.label,
-      icon: folderObj.icon
-    });
-
-    if (idx >= 0) {
-      var prevSig = folderSig({
-        id: arr[idx].id,
-        parentId: pid,
-        label: arr[idx].label,
-        icon: arr[idx].icon
-      });
-      if (prevSig === nextSig && S.M.folders[fid] === nextSig) return false;
-      arr[idx] = Object.assign({}, arr[idx], folderObj);
-    } else {
-      arr.push(folderObj);
-    }
-    A.ST.customFolders[pid] = arr;
-    S.M.folders[fid] = nextSig;
-    return true;
-  }
-
-  function onDocs(col, docs) {
-    if (COLS.indexOf(col) < 0 || !Array.isArray(docs)) return;
-    if (!S.since || typeof S.since !== 'object') {
-      S.since = { rows: 0, blocks: 0, folders: 0 };
-    }
-    var changed = 0, maxUpd = S.since[col] || 0, maxDocUpd = 0;
-    var sortedDocs = docs.slice().sort(function (a, b) { return toMillis(a && a.upd) - toMillis(b && b.upd); });
-    sortedDocs.forEach(function (d) {
-      S.remoteSeen++;
-      var u = toMillis(d && d.upd);
-      if (u > maxDocUpd) maxDocUpd = u;
-      var ok = false;
-      if (col === 'rows') ok = applyRow(d);
-      else if (col === 'blocks') ok = applyBlock(d);
-      else if (col === 'folders') ok = applyFolder(d);
-      if (ok) changed++;
-    });
-    if (maxDocUpd > maxUpd) S.since[col] = maxDocUpd;
-    saveMeta();
-
-    if (changed) {
-      S.changed = (S.changed || 0) + changed;
-      if (A && A.ST) A.ST.dirty = false;
-      if (typeof A.refresh === 'function') {
-        A.refresh({
-          sheets: A.ST ? A.ST.sheets : undefined,
-          customFolders: A.ST ? A.ST.customFolders : undefined,
-          deletedFolders: A.ST ? A.ST.deletedFolders : undefined,
-          slips: A.ST ? A.ST.slips : undefined,
-          updatedAt: Date.now()
-        });
-      } else if (A && A.saveLocal) {
-        A.saveLocal();
-      }
-      safeRender();
-      emitEvent('sync:updated', { direction: 'pull', col: col, changed: changed, at: Date.now() });
-      if (S.inited && A && A.toast) {
-        A.toast('☁ Đã đồng bộ ' + changed + ' thay đổi từ thiết bị khác', 2500);
-      }
-    }
-    if (!S.ready[col]) {
-      S.ready[col] = true;
-      maybeReconcile();
-    }
-    if (S.inited && !S.pushing && computeOps().length) {
-      schedule(400);
-    }
-  }
-
-  function safeRender() {
-    clearTimeout(S.applyT);
-    S.applyT = setTimeout(function tryRender() {
-      var ae = document.activeElement;
-      if (ae && ae.closest && ae.closest('#main') && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) {
-        S.applyT = setTimeout(tryRender, 1500);
-        return;
-      }
-      if (A && typeof A.refresh === 'function') A.refresh();
-      applyRoleUI();
-    }, 150);
-  }
-
-  function maybeReconcile() {
-    if (S.inited || S.reconciling || !(S.ready.rows && S.ready.blocks && S.ready.folders)) return;
-    S.reconciling = true;
-    var ops = computeOps(), hasRemote = S.remoteSeen > 0;
-    if (ops.length && hasRemote && localStorage.getItem('lab_user_role') !== 'guest') {
-      var merge = confirm(
-        'Thiết bị này đang có ' + ops.length + ' thay đổi chưa đồng bộ, trong khi đám mây đã có dữ liệu.\n\n' +
-        'OK  = GỘP: giữ thay đổi của thiết bị này và đẩy lên đám mây\n' +
-        'Hủy = BỎ dữ liệu trên thiết bị này, dùng dữ liệu của đám mây'
-      );
-      if (!merge) {
-        discardLocalAndResync();
-        return;
-      }
-    }
-    S.inited = true;
-    S.reconciling = false;
-    saveMeta();
-    push();
-  }
-
-  function discardLocalAndResync() {
-    stopSub();
-    if (A && A.resetToBaseline) A.resetToBaseline();
-    S.M = { rows: {}, blocks: {}, folders: {} };
-    S.since = { rows: 0, blocks: 0, folders: 0 };
-    S.ready = { rows: false, blocks: false, folders: false };
-    S.remoteSeen = 0;
-    S.reconciling = false;
-    S.inited = true;
-    saveMeta();
-    if (A && A.saveLocal) A.saveLocal();
-    if (A && A.refresh) A.refresh();
-    startSub();
-  }
-
-  function startPollLoop() {
-    clearInterval(S.pollT);
-    var ms = Number(CS && CS.pollIntervalMs) || 15000;
-    if (ms < 5000) ms = 5000;
-    S.pollT = setInterval(function () {
-      if (!document.hidden && ad && S.user && S.subscribed && !S.pushing && typeof ad.pollNow === 'function') {
-        ad.pollNow(onDocs);
-      }
-    }, ms);
-  }
-
-  function stopPollLoop() {
-    clearInterval(S.pollT);
-    S.pollT = null;
-  }
-
-  function startSub() {
-    if (!ad || S.subscribed) return;
-    S.subscribed = true;
-    setState('loading');
-    startPollLoop();
-    ad.subscribe(
-      S.since,
-      onDocs,
-      function (e) {
-        S.err = ad.errText ? ad.errText(e) : String((e && e.message) || e);
-        setState(navigator.onLine === false ? 'offline' : 'error');
-        if (e && (e.code === 'permission-denied' || e.status === 401)) {
-          S.subscribed = false;
-          stopSub();
-          setState('login');
+      ]
+    },
+    {
+      id: 'vat-tu-do-luong',
+      label: 'Vật tư Đo lường',
+      icon: '📏',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-sua-chua',
+      label: 'Vật tư Sửa chữa',
+      icon: '🛠',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-khong-ro-nguon-goc',
+      label: 'Vật tư Không rõ nguồn gốc',
+      icon: '❓',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'tai-san',
+      label: 'Tài sản',
+      icon: '🏛',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: [
+        {
+          id: 'tai-san-co-dinh',
+          label: 'Tài sản cố định',
+          icon: '📄',
+          matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd', 'ts cố định', 'ts co dinh']
+        },
+        {
+          id: 'cong-cu-dung-cu',
+          label: 'Công cụ dụng cụ',
+          icon: '📄',
+          matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc', 'công cụ', 'dụng cụ']
         }
-      },
-      function () {
-        S.lastOk = Date.now();
-        if (S.st === 'loading' || S.st === 'error' || S.st === 'offline') {
-          S.err = '';
-          setState(S.pending ? 'syncing' : 'ok');
-        }
-      }
-    );
-  }
-
-  function stopSub() {
-    stopPollLoop();
-    try { if (ad && ad.unsubscribe) ad.unsubscribe(); } catch (e) { }
-    S.subscribed = false;
-  }
-
-  function onUser(u) {
-    S.user = u;
-    if (!u) {
-      stopSub();
-      setState('login');
-      if (!S.loginShown) {
-        S.loginShown = true;
-        openPanel();
-      }
-      return;
+      ]
     }
-    S.err = '';
-    startSub();
-    if (ad && typeof ad.pollNow === 'function') {
-      ad.pollNow(onDocs);
-    }
-    if (S.inited) schedule(300);
-    if ($('#syncPanel')) renderPanel();
-    applyRoleUI();
-  }
+  ];
 
-  function fbErr(e) {
-    var c = (e && (e.code || e.message)) || '';
-    if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c)) return 'Sai tên đăng nhập hoặc mật khẩu.';
-    if (/too-many-requests/.test(c)) return 'Đăng nhập sai quá nhiều lần – hãy thử lại sau ít phút.';
-    if (/network-request-failed|unavailable|offline/.test(c)) return 'Không có kết nối tới máy chủ Firebase.';
-    if (/permission-denied/.test(c)) return 'Không có quyền truy cập dữ liệu.';
-    return String(c || 'lỗi không rõ');
-  }
-
-  function firebaseAdapter() {
-    var cfg = CS.firebase;
-    var base = CS.sdkBase || 'https://www.gstatic.com/firebasejs/10.12.2/';
-    var auth = null, db = null, FS = null, AU = null, unsubs = [];
-
-    function buildColQuery(name, sinceMs) {
-      var colRef = FS.collection(db, 'workspaces', ws(), name);
-      if (sinceMs && sinceMs > 2000) {
-        return FS.query(colRef, FS.where('upd', '>', FS.Timestamp.fromMillis(sinceMs - 2000)));
-      }
-      return FS.query(colRef);
-    }
-
-    var o = {
-      name: 'firebase',
-      needsEmail: false,
-      errText: fbErr,
-      init: function (cb) {
-        return Promise.all([
-          import(base + 'firebase-app.js'),
-          import(base + 'firebase-auth.js'),
-          import(base + 'firebase-firestore.js')
-        ]).then(function (m) {
-          var app = m[0].getApps().length ? m[0].getApp() : m[0].initializeApp(cfg);
-          AU = m[1];
-          FS = m[2];
-          auth = AU.getAuth(app);
-          db = FS.getFirestore(app);
-
-          AU.onAuthStateChanged(auth, function (u) {
-            if (u) {
-              cb({ id: u.uid, name: localStorage.getItem('lab_username') || u.email });
-              setTimeout(applyRoleUI, 300);
-            } else {
-              cb(null);
-            }
-          });
-        });
-      },
-      signIn: function (usernameInput, pw) {
-        var username = usernameInput.trim().toLowerCase();
-        var authUsers = (A && A.CFG && A.CFG.authUsers) || {};
-        var userInfo = authUsers[username];
-
-        if (!userInfo) {
-          return Promise.reject(new Error("Tên đăng nhập không tồn tại! Chỉ dùng 'admin' hoặc 'khach'."));
-        }
-
-        localStorage.setItem('lab_user_role', userInfo.role);
-        localStorage.setItem('lab_username', username);
-
-        return AU.signInWithEmailAndPassword(auth, userInfo.email, pw);
-      },
-      signOut: function () {
-        localStorage.removeItem('lab_user_role');
-        localStorage.removeItem('lab_username');
-        return AU.signOut(auth).then(function () {
-          location.reload();
-        });
-      },
-      subscribe: function (since, onDocsCb, onErr, onOk) {
-        o.unsubscribe();
-        COLS.forEach(function (name) {
-          var sinceMs = (since && since[name]) || 0;
-          var q = buildColQuery(name, sinceMs);
-
-          unsubs.push(FS.onSnapshot(q, function (snap) {
-            var docs = [];
-            snap.docChanges().forEach(function (ch) {
-              if (ch.type === 'removed') return;
-              var d = ch.doc;
-              if (d.metadata && d.metadata.hasPendingWrites) return;
-              var data = d.data();
-              var u = toMillis(data && data.upd) || Date.now();
-              docs.push({ id: d.id, data: data, upd: u });
-            });
-            onDocsCb(name, docs);
-            if (onOk) onOk();
-          }, onErr));
-        });
-      },
-      pollNow: function (onDocsCb) {
-        var handler = typeof onDocsCb === 'function' ? onDocsCb : onDocs;
-        if (!db || typeof handler !== 'function') return;
-        COLS.forEach(function (name) {
-          var sinceMs = (S.since && S.since[name]) || 0;
-          var q = buildColQuery(name, sinceMs);
-          FS.getDocs(q).then(function (snap) {
-            var docs = [];
-            snap.forEach(function (d) {
-              var data = d.data();
-              var u = toMillis(data && data.upd) || Date.now();
-              docs.push({ id: d.id, data: data, upd: u });
-            });
-            handler(name, docs);
-          }).catch(function () { });
-        });
-      },
-      unsubscribe: function () {
-        unsubs.forEach(function (u) { try { u(); } catch (e) { } });
-        unsubs = [];
-      },
-      commit: function (ops) {
-        if (localStorage.getItem('lab_user_role') === 'guest') {
-          return Promise.reject(new Error('Tài khoản khách không có quyền ghi dữ liệu.'));
-        }
-        var batch = FS.writeBatch(db), by = deviceId();
-        ops.forEach(function (op) {
-          batch.set(
-            FS.doc(db, 'workspaces', ws(), op.col, op.id),
-            Object.assign({}, op.data, { upd: FS.serverTimestamp(), by: by })
-          );
-        });
-        return batch.commit();
-      },
-      exists: function (colName, id) {
-        return FS.getDoc(FS.doc(db, 'workspaces', ws(), colName, id)).then(function (s) { return s.exists(); });
-      }
-    };
-    return o;
-  }
-
-  function lockBody() {
-    document.body.classList.toggle(
-      'modal-open',
-      !!document.querySelector('#mdSync .modal, #mdView .modal')
-    );
-  }
-
-  function openPanel() {
-    var root = $('#mdSync');
-    if (!root) {
-      var mRoot = $('#modalRoot');
-      if (mRoot) {
-        root = document.createElement('div');
-        root.id = 'mdSync';
-        mRoot.appendChild(root);
-        bindPanel();
-      } else {
-        return;
-      }
-    }
-    root.innerHTML =
-      '<div class="modal-back sync-back"><div class="modal modal-sync" role="dialog" aria-modal="true" aria-label="Đồng bộ">' +
-      '<div class="modal-head"><h2>☁ Đồng bộ & Phân quyền</h2>' +
-      '<button class="modal-x" data-sy="close" aria-label="Đóng">✕</button></div>' +
-      '<div class="modal-body" id="syncPanel"></div></div></div>';
-    renderPanel();
-    lockBody();
-  }
-
-  function closePanel() {
-    var root = $('#mdSync');
-    if (root) root.innerHTML = '';
-    lockBody();
-    applyRoleUI();
-  }
-
-  function when(t) { return t ? new Date(t).toLocaleString('vi-VN') : '—'; }
-
-  function renderPanel() {
-    var p = $('#syncPanel');
-    if (!p) return;
-    var h = '';
-    if (!enabled()) {
-      h = '<p><b>Hiện dữ liệu chỉ lưu trên máy này</b>.</p>';
-    } else if (!S.user) {
-      h = '<p>Đăng nhập bằng tên để đồng bộ giữa các thiết bị (Nhập <b>admin</b> hoặc <b>khach</b>).</p>' +
-        '<form id="syLogin" class="sy-form">' +
-        '<label class="fld"><span>Tên đăng nhập (admin / khach)</span><input type="text" id="syEmail" autocomplete="username" placeholder="admin" required></label>' +
-        '<label class="fld"><span>Mật khẩu</span><input type="password" id="syPass" autocomplete="current-password" required></label>' +
-        '<div class="sy-err" id="syErr">' + esc(S.err || '') + '</div>' +
-        '<div class="sy-btns"><button class="tbtn primary" type="submit">Đăng nhập</button>' +
-        '<button class="tbtn" type="button" data-sy="close">Để sau</button></div></form>';
-    } else {
-      var stMap = {
-        loading: 'Đang kết nối…',
-        syncing: 'Đang đồng bộ…',
-        ok: 'Đã đồng bộ',
-        offline: 'Chờ có mạng',
-        error: 'Lỗi đồng bộ',
-        login: 'Chưa đăng nhập'
-      };
-      var st = stMap[S.st] || S.st;
-      h = '<div class="sy-stat sy-' + (S.st === 'ok' ? 'ok' : 'wait') + '"><b>' + st + '</b>' +
-        (S.err ? '<div class="sy-err">' + esc(S.err) + '</div>' : '') + '</div>' +
-        '<table class="plain sy-tbl">' +
-        '<tr><td>Tài khoản</td><td><b>' + esc(S.user.name || '') + ' (' + esc(localStorage.getItem('lab_user_role') || 'admin') + ')</b></td></tr>' +
-        '<tr><td>Lần đồng bộ cuối</td><td>' + when(S.lastOk) + '</td></tr>' +
-        '<tr><td>Thay đổi chờ đẩy lên</td><td>' + (S.pending || 0) + '</td></tr>' +
-        '</table>' +
-        '<div class="sy-btns">' +
-        '<button class="tbtn primary" data-sy="now">🔄 Đồng bộ ngay</button>' +
-        '<button class="tbtn danger" data-sy="out">Đăng xuất</button>' +
-        '<button class="tbtn" data-sy="close">Đóng</button></div>';
-    }
-    p.innerHTML = h;
-  }
-
-  function bindPanel() {
-    var root = $('#mdSync');
-    if (!root) return;
-    root.addEventListener('click', function (e) {
-      if (e.target && e.target.classList && e.target.classList.contains('modal-back')) {
-        closePanel();
-        return;
-      }
-      var b = e.target.closest('[data-sy]');
-      if (!b) return;
-      var a = b.dataset.sy;
-      if (a === 'close') closePanel();
-      else if (a === 'now') {
-        S.err = '';
-        S.retry = 0;
-        if (ad && ad.pollNow) ad.pollNow(onDocs);
-        push();
-      } else if (a === 'out') {
-        if (confirm('Đăng xuất khỏi đồng bộ?')) ad.signOut();
-      }
-    });
-    root.addEventListener('submit', function (e) {
-      if (e.target.id !== 'syLogin') return;
-      e.preventDefault();
-      var em = $('#syEmail') ? $('#syEmail').value.trim() : '';
-      var pw = $('#syPass') ? $('#syPass').value : '';
-      var err = $('#syErr');
-      var btn = e.target.querySelector('button[type=submit]');
-      if (err) err.textContent = '';
-      if (btn) { btn.disabled = true; btn.textContent = 'Đang đăng nhập…'; }
-      Promise.resolve(ad.signIn(em, pw)).then(function () {
-        closePanel();
-        applyRoleUI();
-      }).catch(function (x) {
-        if (err) err.textContent = ad.errText ? ad.errText(x) : String(x);
-        if (btn) { btn.disabled = false; btn.textContent = 'Đăng nhập'; }
-      });
-    });
-  }
-
-  function init(app) {
-    try {
-      if (A) return;
-      A = app;
-      CS = Object.assign({}, (A && A.CFG && A.CFG.sync) || {}, window.LAB_SYNC_CONFIG || {});
-
-      var root = $('#modalRoot');
-      if (root && !$('#mdSync')) {
-        var d = document.createElement('div');
-        d.id = 'mdSync';
-        root.appendChild(d);
-        bindPanel();
-      }
-
-      var btn = $('#btnSync');
-      if (btn) btn.addEventListener('click', function () { openPanel(); });
-
-      document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && $('#mdSync .modal') && !$('#mdView .modal')) {
-          closePanel();
-        }
-      });
-
-      window.addEventListener('online', function () {
-        if (ad && S.user) {
-          S.err = '';
-          S.retry = 0;
-          schedule(200);
-          if (ad.pollNow) ad.pollNow(onDocs);
-        }
-      });
-      window.addEventListener('offline', function () {
-        if (ad && S.user) setState('offline');
-      });
-      document.addEventListener('visibilitychange', function () {
-        if (!document.hidden && ad && S.user) {
-          schedule(200);
-          if (ad.pollNow) ad.pollNow(onDocs);
-        }
-      });
-
-      if (!enabled()) {
-        setState('off');
-        return;
-      }
-
-      S.baseline = buildBaseline();
-      var m = loadMeta();
-      S.since = (m && m.since && typeof m.since === 'object') ? m.since : { rows: 0, blocks: 0, folders: 0 };
-      S.M = (m && m.M && typeof m.M === 'object') ? m.M : { rows: {}, blocks: {}, folders: {} };
-      S.inited = m ? !!m.inited : false;
-      COLS.forEach(function (c) {
-        if (!S.M[c]) S.M[c] = {};
-        if (S.since[c] == null) S.since[c] = 0;
-      });
-
-      ad = firebaseAdapter();
-      setState('loading');
-      Promise.resolve(ad.init(onUser)).catch(function (e) {
-        S.err = 'Không tải được thư viện đồng bộ: ' + ((e && e.message) || e) + ' (kiểm tra mạng / cấu hình).';
-        setState('error');
-      });
-    } catch (e) {
-      S.err = 'Lỗi khởi tạo Sync: ' + ((e && e.message) || e);
-      setState('error');
-    }
-  }
-
-  window.Sync = {
-    ver: BUILD,
-    init: init,
-    schedule: schedule,
-    push: push,
-    pushNow: pushNow,
-    pull: pullNow,
-    syncNow: pullNow,
-    active: active,
-    open: openPanel
-  };
+  var existing = window.APP_CONFIG || {};
+  window.APP_CONFIG = Object.assign({
+    title: 'Tài sản – Vật tư Truyền dẫn LAB',
+    subtitle: '',
+    sourceLabel: 'Nguồn',
+    sourceOptions: ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'],
+    defaultSource: 'Không rõ nguồn',
+    storageKey: 'vat-tu-tai-san-lab-v2',
+    groupNames: ['Truyền dẫn & Thiết bị', 'Vật tư & Tài sản khác'],
+    sheetRouteMap: {},
+    blockRouteMap: {},
+    sheetLabels: {
+      'alcatel-1850-1830': 'Alcatel 1850/1830',
+      'truyen-dan-khac': 'Truyền dẫn khác',
+      'tai-san-co-dinh': 'Tài sản cố định',
+      'cong-cu-dung-cu': 'Công cụ dụng cụ'
+    },
+    colorMeaning: {},
+    maxSearchResults: 400,
+    treeMenu: DEFAULT_TREE_MENU
+  }, existing, {
+    treeMenu: (Array.isArray(existing.treeMenu) && existing.treeMenu.length) ? existing.treeMenu : DEFAULT_TREE_MENU
+  });
 })();
