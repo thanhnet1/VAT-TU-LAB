@@ -7,6 +7,7 @@
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
    - Nút "VT-TS điều chuyển" + Cột Trạng thái (BBBG, PXK, Tốt, Hỏng) + Chuyển thư mục
+   - Giữ bền vững giá trị cột Nguồn và Trạng thái khi tải lại trang / đồng bộ
    - Hiệu ứng làm nổi bật dòng đang thao tác để tránh nhầm sang dòng khác
    ===================================================================== */
 (function () {
@@ -54,8 +55,8 @@
             { id: 'hw-3500', label: 'Huawei OSN 3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500'] },
             { id: 'hw-3900', label: 'Huawei OSN 3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900'] },
             { id: 'ribbon-ericson', label: 'Ribbon / Ericsson', icon: '📄', matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255'] },
-            { id: 'alcatel-1850-1830', label: 'Alcatel 1850/1830', icon: '📄', matchKeywords: ['alcatel', '1850', '1830', '1660', '1662'] },
-            { id: 'truyen-dan-khac', label: 'Truyền dẫn khác', icon: '📄', matchKeywords: ['truyen dan khac', 'truyền dẫn khác'] }
+            { id: 'alcatel-1850-1830', label: 'Alcatel 1850/1830', icon: '📄', matchKeywords: ['alcatel 1850/1830', 'alcatel 1850', 'alcatel 1830', 'alcatel', '1850', '1830', '1660', '1662'] },
+            { id: 'truyen-dan-khac', label: 'Truyền dẫn khác', icon: '📄', matchKeywords: ['truyền dẫn khác', 'truyen dan khac'] }
           ]
         },
         {
@@ -324,14 +325,14 @@
   }
 
   function normalizeSource(val, fallback = CFG.defaultSource || DEFAULT_SOURCE) {
-    if (!val) return fallback;
+    if (val === undefined || val === null || String(val).trim() === '') return fallback;
     const raw = String(val).trim();
     const exact = SRC_LIST.find(x => x.toLowerCase() === raw.toLowerCase());
     return exact || inferSourceFromRow(raw, fallback);
   }
 
   function normalizeStatus(val) {
-    if (!val) return '';
+    if (val === undefined || val === null || String(val).trim() === '') return '';
     const raw = String(val).trim();
     const upper = raw.toUpperCase();
     if (upper === 'BBBG') return 'BBBG';
@@ -345,22 +346,54 @@
   let uidN = 0;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + (uidN++).toString(36);
 
+  function extractExplicitSource(r, v) {
+    const candidates = [
+      r && r.src,
+      r && r.nguon,
+      r && r.source,
+      v && v[0]
+    ];
+    for (const c of candidates) {
+      if (c !== undefined && c !== null && String(c).trim() !== '') {
+        const raw = String(c).trim();
+        const exact = SRC_LIST.find(opt => fold(opt) === fold(raw));
+        if (exact) return exact;
+      }
+    }
+    return '';
+  }
+
+  function extractExplicitStatus(r, v) {
+    const candidates = [
+      r && r.status,
+      r && r.trangThai,
+      v && v[7]
+    ];
+    for (const c of candidates) {
+      if (c !== undefined && c !== null && String(c).trim() !== '') {
+        return normalizeStatus(c);
+      }
+    }
+    return '';
+  }
+
   function normalizeRow(row, index, defaultSrc = DEFAULT_SOURCE, oldCols = null, sheetId = '') {
     const r = row && typeof row === 'object' ? row : {};
     const v = Array.isArray(r.v) ? r.v.slice() : [];
-    const fallbackSrc = normalizeSource(r.src, defaultSrc);
+    const fallbackSrc = normalizeSource(defaultSrc, DEFAULT_SOURCE);
     const hasSrcFirst = v.length >= 7 && SRC_LIST.some(opt => fold(opt) === fold(v[0]));
 
     let src, stt, tenVT, serial, maVT, partNo, ghiChu, trangThai;
     if (hasSrcFirst) {
-      src = normalizeSource(v[0], fallbackSrc);
+      const explicitSrc = extractExplicitSource(r, v);
+      src = explicitSrc || normalizeSource(v[0], fallbackSrc);
       stt = String(v[1] ?? (index + 1));
       tenVT = String(v[2] ?? '');
       serial = String(v[3] ?? '');
       maVT = String(v[4] ?? '');
       partNo = String(v[5] ?? '');
       ghiChu = String(v[6] ?? '');
-      trangThai = normalizeStatus(v[7] != null ? v[7] : (r.status || r.trangThai || ''));
+      trangThai = extractExplicitStatus(r, v);
     } else if (Array.isArray(oldCols) && oldCols.length > 0) {
       const idxOf = re => oldCols.findIndex(c => re.test(fold(c)));
       const iStt = idxOf(/^stt$/);
@@ -376,7 +409,7 @@
       serial = String((iSer >= 0 ? v[iSer] : v[3]) ?? '');
       maVT = String((iMa >= 0 ? v[iMa] : v[1]) ?? '');
       partNo = String((iPart >= 0 ? v[iPart] : v[4]) ?? '');
-      trangThai = normalizeStatus((iStatus >= 0 ? v[iStatus] : '') || r.status || r.trangThai || '');
+      trangThai = extractExplicitStatus(r, v) || normalizeStatus(iStatus >= 0 ? v[iStatus] : '');
 
       const extraNotes = [];
       if (iNote >= 0 && v[iNote]) extraNotes.push(String(v[iNote]).trim());
@@ -386,8 +419,13 @@
         if (cell) extraNotes.push(cell);
       }
       ghiChu = extraNotes.join(' | ');
-      const rowContext = `${tenVT} ${ghiChu} ${sheetId === 'vt-do-kiem' ? 'do kiem' : ''} ${sheetId === 'khong-ro-ng' ? 'khong ro' : ''}`;
-      src = r.src ? normalizeSource(r.src, fallbackSrc) : inferSourceFromRow(rowContext, fallbackSrc);
+      const explicitSrc = extractExplicitSource(r, v);
+      if (explicitSrc) {
+        src = explicitSrc;
+      } else {
+        const rowContext = `${tenVT} ${ghiChu} ${sheetId === 'vt-do-kiem' ? 'do kiem' : ''} ${sheetId === 'khong-ro-ng' ? 'khong ro' : ''}`;
+        src = inferSourceFromRow(rowContext, fallbackSrc);
+      }
     } else {
       stt = String(v[0] ?? (index + 1));
       tenVT = String(v[2] ?? '');
@@ -395,17 +433,21 @@
       maVT = String(v[1] ?? '');
       partNo = String(v[4] ?? '');
       ghiChu = String(v[5] ?? '');
-      trangThai = normalizeStatus(v[7] != null ? v[7] : (r.status || r.trangThai || ''));
-      src = r.src ? normalizeSource(r.src, fallbackSrc) : inferSourceFromRow(`${tenVT} ${ghiChu}`, fallbackSrc);
+      trangThai = extractExplicitStatus(r, v);
+      const explicitSrc = extractExplicitSource(r, v);
+      src = explicitSrc || inferSourceFromRow(`${tenVT} ${ghiChu}`, fallbackSrc);
     }
 
-    const resolvedFolderId = r.folderId || sheetId || '';
+    const explicitFolder = r.folderId || r.destNodeId || '';
+    const resolvedFolderId = explicitFolder || sheetId || '';
+    const finalVec = [src, stt, tenVT, serial, maVT, partNo, ghiChu, trangThai];
     return Object.assign({}, r, {
       folderId: resolvedFolderId,
-      _manualMoved: !!r._manualMoved,
+      _manualMoved: !!(r._manualMoved || explicitFolder),
       src,
       status: trangThai,
-      v: [src, stt, tenVT, serial, maVT, partNo, ghiChu, trangThai]
+      trangThai,
+      v: finalVec
     });
   }
 
@@ -513,6 +555,12 @@
     if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
     const f = fold(raw);
     if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
+    if (f === 'alcatel-1850-1830' || f === 'alcatel 1850/1830' || f === 'alcatel 1850 1830') {
+      if (nodeById.has('alcatel-1850-1830')) return 'alcatel-1850-1830';
+    }
+    if (f === 'truyen-dan-khac' || f === 'truyen dan khac') {
+      if (nodeById.has('truyen-dan-khac')) return 'truyen-dan-khac';
+    }
     if (CFG.blockRouteMap) {
       for (const [k, targetId] of Object.entries(CFG.blockRouteMap)) {
         if ((f === fold(k) || f.includes(fold(k))) && nodeById.has(targetId)) return targetId;
@@ -527,19 +575,18 @@
   }
 
   function classifyRowTarget(sheetId, blockTitle, rowNorm, fallbackNodeId) {
-    // 1. Ưu tiên tuyệt đối thư mục đích nếu dòng đã được gán thủ công hoặc thuộc thư mục mới/tuỳ chỉnh hợp lệ
     const explicitFolderId = rowNorm && rowNorm.folderId ? String(rowNorm.folderId).trim() : '';
     if (explicitFolderId && nodeById.has(explicitFolderId)) {
-      const explicitEntry = nodeById.get(explicitFolderId);
-      if (rowNorm._manualMoved || (explicitEntry && explicitEntry.node && explicitEntry.node.isCustom)) {
+      if (rowNorm._manualMoved) return explicitFolderId;
+      const expEntry = nodeById.get(explicitFolderId);
+      if (expEntry && expEntry.node && (expEntry.node.isCustom || explicitFolderId === 'alcatel-1850-1830' || explicitFolderId === 'truyen-dan-khac')) {
         return explicitFolderId;
       }
     }
 
-    // 2. Nếu sheet / block đã ánh xạ trực tiếp tới thư mục cụ thể (ví dụ thư mục mới thêm trong treeMenu)
     if (fallbackNodeId && nodeById.has(fallbackNodeId)) {
       const fbEntry = nodeById.get(fallbackNodeId);
-      if (fbEntry && fbEntry.node && fbEntry.node.isCustom) {
+      if (fbEntry && fbEntry.node && (fbEntry.node.isCustom || fallbackNodeId === 'alcatel-1850-1830' || fallbackNodeId === 'truyen-dan-khac')) {
         return fallbackNodeId;
       }
     }
@@ -590,6 +637,9 @@
     if (blob.includes('ericson') || blob.includes('ericsson') || blob.includes('ribbon') || blob.includes('3255') || blob.includes('mhl3000')) {
       return 'ribbon-ericson';
     }
+    if (blob.includes('alcatel') || blob.includes('1850') || blob.includes('1830')) {
+      return nodeById.has('alcatel-1850-1830') ? 'alcatel-1850-1830' : 'vat-tu-khong-ro-nguon-goc';
+    }
     if (blob.includes('vsat') || blob.includes('skyedge') || blob.includes('lnb') || blob.includes('buc') || blob.includes('soundwin')) return 'thiet-bi-vsat';
     if (blob.includes('radio') || blob.includes('rrus') || blob.includes('baseband') || blob.includes('vo tuyen')) return 'thiet-bi-vo-tuyen';
     if (blob.includes('asr9010') || blob.includes('asr 9010') || blob.includes('mx2008') || blob.includes('mx2000') || blob.includes('mx960') || blob.includes('ne40e') || blob.includes('a9k-') || blob.includes('a99-') || blob.includes('router') || blob.includes('switch')) {
@@ -636,10 +686,49 @@
     });
   }
 
+  function mergeRowWithLocalOverrides(norm, localRowById) {
+    if (!norm || !norm.i || !localRowById || !localRowById.has(norm.i)) return norm;
+    const prev = localRowById.get(norm.i);
+    if (!prev) return norm;
+
+    const prevTime = Number(prev.ut || 0);
+    const nextTime = Number(norm.ut || 0);
+    const keepLocalFields = ST.dirty || (prevTime > 0 && prevTime >= nextTime);
+
+    if (keepLocalFields) {
+      const prevSrc = extractExplicitSource(prev, prev.v);
+      const prevStatus = extractExplicitStatus(prev, prev.v);
+      const mergedSrc = prevSrc || norm.src;
+      const mergedStatus = (prevStatus !== undefined && prevStatus !== null) ? prevStatus : norm.status;
+      norm.src = mergedSrc;
+      norm.status = mergedStatus;
+      norm.trangThai = mergedStatus;
+      if (!Array.isArray(norm.v)) norm.v = [mergedSrc, String(norm.r || 1), '', '', '', '', '', mergedStatus];
+      norm.v[0] = mergedSrc;
+      norm.v[7] = mergedStatus;
+      if (prev.folderId && prev._manualMoved) {
+        norm.folderId = prev.folderId;
+        norm._manualMoved = true;
+      }
+      if (prevTime > nextTime) norm.ut = prevTime;
+    }
+    return norm;
+  }
+
   function buildStoreFromSheets(sheets, preserveMap = null) {
     const store = {};
     for (const item of flatNodes) store[item.node.id] = [];
     const seenGlobal = new Set();
+
+    const localRowById = new Map();
+    if (preserveMap && typeof preserveMap === 'object') {
+      for (const arr of Object.values(preserveMap)) {
+        if (!Array.isArray(arr)) continue;
+        for (const r of arr) {
+          if (r && r.i) localRowById.set(r.i, r);
+        }
+      }
+    }
 
     if (Array.isArray(sheets)) {
       for (const sh of sheets) {
@@ -647,9 +736,10 @@
         const shTarget = resolveTargetNodeId(sh.id) || resolveTargetNodeId(sh.name);
         for (const blk of (Array.isArray(sh.blocks) ? sh.blocks : [])) {
           if (!blk) continue;
-          const blkTarget = (CFG.splitTablesByTitle ? resolveTargetNodeId(blk.title) : null) || shTarget;
+          const blkTarget = resolveTargetNodeId(blk.title) || shTarget;
           (Array.isArray(blk.rows) ? blk.rows : []).forEach((r, idx) => {
-            const norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, sh.id);
+            let norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, shTarget || sh.id);
+            norm = mergeRowWithLocalOverrides(norm, localRowById);
             const destId = classifyRowTarget(sh.id, blk.title, norm, blkTarget);
             if (!store[destId]) store[destId] = [];
             const key = norm.i || `${destId}:${idx}:${fold(norm.v.slice(2, 7).join('|'))}`;
@@ -665,7 +755,6 @@
       }
     }
 
-    // Bảo toàn dữ liệu trong các thư mục hiện có nếu sheets đến từ nguồn chưa có thư mục mới
     if (preserveMap && typeof preserveMap === 'object') {
       for (const [folderId, arr] of Object.entries(preserveMap)) {
         if (!nodeById.has(folderId) || !Array.isArray(arr) || !arr.length) continue;
@@ -675,6 +764,7 @@
           if (!seenGlobal.has(norm.i)) {
             seenGlobal.add(norm.i);
             norm.folderId = folderId;
+            norm._manualMoved = true;
             norm.r = store[folderId].length + 1;
             norm.v[1] = String(norm.r);
             store[folderId].push(norm);
@@ -802,28 +892,23 @@
     try {
       const saved = JSON.parse(localStorage.getItem(LS('state')) || 'null');
       if (saved && Array.isArray(saved.sheets)) {
-        const metaVer = (DATA && DATA.meta && DATA.meta.version) || '';
-        const hasDataSheets = !!(DATA && Array.isArray(DATA.sheets) && DATA.sheets.length);
-        const savedHasRows = saved.sheets.some(s => Array.isArray(s.blocks) && s.blocks.some(b => Array.isArray(b.rows) && b.rows.length));
-        if ((!metaVer || saved.ver === metaVer || saved.dirty) && (savedHasRows || !hasDataSheets || saved.dirty)) {
-          customFoldersByParent = (saved.customFolders && typeof saved.customFolders === 'object')
-            ? clone(saved.customFolders)
-            : ((saved.slips && saved.slips._customFolders && typeof saved.slips._customFolders === 'object')
-              ? clone(saved.slips._customFolders)
-              : {});
-          deletedFolders = (saved.deletedFolders && typeof saved.deletedFolders === 'object') ? clone(saved.deletedFolders) : {};
-          rebuildTreeIndex();
-          initCollapsedState(true);
-          ensureIds(saved.sheets);
-          storeData = buildStoreFromSheets(saved.sheets);
-          ST.slips = saved.slips && typeof saved.slips === 'object'
-            ? Object.assign({ xuat: [], nhap: [] }, clone(saved.slips))
-            : { xuat: [], nhap: [] };
-          ST.dirty = !!saved.dirty;
-          ST.updatedAt = Number(saved.updatedAt || Date.now());
-          syncSTFromStore();
-          return;
-        }
+        customFoldersByParent = (saved.customFolders && typeof saved.customFolders === 'object')
+          ? clone(saved.customFolders)
+          : ((saved.slips && saved.slips._customFolders && typeof saved.slips._customFolders === 'object')
+            ? clone(saved.slips._customFolders)
+            : {});
+        deletedFolders = (saved.deletedFolders && typeof saved.deletedFolders === 'object') ? clone(saved.deletedFolders) : {};
+        rebuildTreeIndex();
+        initCollapsedState(true);
+        ensureIds(saved.sheets);
+        storeData = buildStoreFromSheets(saved.sheets);
+        ST.slips = saved.slips && typeof saved.slips === 'object'
+          ? Object.assign({ xuat: [], nhap: [] }, clone(saved.slips))
+          : { xuat: [], nhap: [] };
+        ST.dirty = !!saved.dirty;
+        ST.updatedAt = Number(saved.updatedAt || Date.now());
+        syncSTFromStore();
+        return;
       }
     } catch (_) {}
 
@@ -902,8 +987,22 @@
 
   function setRowField(rowObj, idx, colIdx, val) {
     if (!rowObj) return;
-    if (!Array.isArray(rowObj.v)) rowObj.v = [DEFAULT_SOURCE, String(idx + 1), '', '', '', '', '', ''];
-    rowObj.v[colIdx] = val;
+    const curSrc = extractExplicitSource(rowObj, rowObj.v) || normalizeSource(rowObj.src, CFG.defaultSource);
+    const curStatus = extractExplicitStatus(rowObj, rowObj.v);
+    if (!Array.isArray(rowObj.v) || rowObj.v.length < 8) {
+      const baseV = Array.isArray(rowObj.v) ? rowObj.v.slice() : [];
+      rowObj.v = [
+        curSrc,
+        String(baseV[1] ?? (idx + 1)),
+        String(baseV[2] ?? ''),
+        String(baseV[3] ?? ''),
+        String(baseV[4] ?? ''),
+        String(baseV[5] ?? ''),
+        String(baseV[6] ?? ''),
+        curStatus
+      ];
+    }
+
     if (colIdx === 0) {
       const normSrc = normalizeSource(val, CFG.defaultSource);
       rowObj.src = normSrc;
@@ -911,8 +1010,17 @@
     } else if (colIdx === 7) {
       const normSt = normalizeStatus(val);
       rowObj.status = normSt;
+      rowObj.trangThai = normSt;
       rowObj.v[7] = normSt;
+    } else {
+      rowObj.v[colIdx] = val == null ? '' : String(val);
     }
+
+    if (!rowObj.src) rowObj.src = normalizeSource(rowObj.v[0], CFG.defaultSource);
+    const syncedSt = normalizeStatus(rowObj.status !== undefined ? rowObj.status : rowObj.v[7]);
+    rowObj.status = syncedSt;
+    rowObj.trangThai = syncedSt;
+    rowObj.v[7] = syncedSt;
     touch(rowObj);
   }
 
@@ -932,7 +1040,7 @@
   }
 
   function matchesRow(row, qTokens, srcFilter) {
-    const normSrc = normalizeSource(row.src || (row.v && row.v[0]), CFG.defaultSource);
+    const normSrc = normalizeSource(extractExplicitSource(row, row.v) || row.src, CFG.defaultSource);
     if (srcFilter && srcFilter !== 'ALL' && normSrc !== srcFilter) return false;
     if (!qTokens.length) return true;
     const hay = fold((row.v || []).join(' '));
@@ -1018,6 +1126,7 @@
       _manualMoved: true,
       src,
       status,
+      trangThai: status,
       v: [src, String(rows.length + 1), String(payload.tenVT || '').trim(), String(payload.serial || '').trim(), String(payload.maVT || '').trim(), String(payload.partNo || '').trim(), String(payload.ghiChu || '').trim(), status]
     }, rows.length, src, STANDARD_COLS, targetNodeId);
 
@@ -1167,6 +1276,7 @@
     normMoved.v[1] = String(dstRows.length + 1);
     const st = chosenStatus ? normalizeStatus(chosenStatus) : (toNodeId === TRANSFER_FOLDER_ID && !normMoved.v[7] ? 'BBBG' : normMoved.v[7]);
     normMoved.status = st;
+    normMoved.trangThai = st;
     normMoved.v[7] = st;
     normMoved.ut = Date.now();
     dstRows.push(normMoved);
@@ -1465,7 +1575,7 @@
       if (isLeafNode(n)) folderCount++;
       for (const r of getRowsForNode(n.id)) {
         total++;
-        const src = normalizeSource(r.src || (r.v && r.v[0]), CFG.defaultSource);
+        const src = normalizeSource(extractExplicitSource(r, r.v) || r.src, CFG.defaultSource);
         counts[src] = (counts[src] || 0) + 1;
         if (r.f && typeof r.f === 'object') {
           new Set(Object.values(r.f).map(c => String(c || '').replace(/^#/, '').toUpperCase()).filter(Boolean))
@@ -1482,6 +1592,13 @@
     if (!st) return `<span style="opacity:.45;font-size:12px;">—</span>`;
     const bStyle = STATUS_BADGE_STYLE[st] || 'background:#f1f5f9;color:#334155;border-color:#cbd5e1;';
     return `<span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11.5px;font-weight:700;border:1px solid;${bStyle}">${esc(st)}</span>`;
+  }
+
+  function renderSourceSelect(currentSrc, idx) {
+    const normSrc = normalizeSource(currentSrc, CFG.defaultSource);
+    const opts = SRC_LIST.map(opt => `<option value="${esc(opt)}" ${normSrc === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('');
+    const bStyle = SOURCE_BADGE_STYLE[normSrc] || SOURCE_BADGE_STYLE['Không rõ nguồn'];
+    return `<select class="row-source-select" data-idx="${idx}" title="Chọn nguồn gốc" style="padding:3px 6px;border-radius:999px;border:1px solid;font-size:12px;font-weight:600;cursor:pointer;${bStyle}">${opts}</select>`;
   }
 
   function renderGlobalSearchView(mainEl) {
@@ -1567,7 +1684,7 @@
       const bySrc = {};
       SRC_LIST.forEach(s => { bySrc[s] = 0; });
       rows.forEach(r => {
-        const s = normalizeSource(r.src || (r.v && r.v[0]), CFG.defaultSource);
+        const s = normalizeSource(extractExplicitSource(r, r.v) || r.src, CFG.defaultSource);
         bySrc[s] = (bySrc[s] || 0) + 1;
       });
       const srcBreakdownHtml = SRC_LIST.map(s => {
@@ -1662,7 +1779,6 @@
 
     return entries.map(({ row, idx }) => {
       const v = row.v;
-      const badgeStyle = SOURCE_BADGE_STYLE[v[0]] || SOURCE_BADGE_STYLE['Không rõ nguồn'];
       const rowBg = row.f && typeof row.f === 'object'
         ? (() => {
             const firstHex = Object.values(row.f).map(c => String(c || '').replace(/^#/, '')).find(Boolean);
@@ -1682,7 +1798,7 @@
       if (!V.edit) {
         return `
           <tr data-row-idx="${idx}" style="${rowBg ? `background:${rowBg};` : ''}">
-            <td style="white-space:nowrap;"><span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid;${badgeStyle}">${esc(v[0])}</span></td>
+            <td style="white-space:nowrap;">${renderSourceSelect(v[0], idx)}</td>
             <td style="text-align:center;white-space:nowrap;">${esc(v[1])}</td>
             <td>${esc(v[2])}</td><td>${esc(v[3])}</td><td>${esc(v[4])}</td><td>${esc(v[5])}</td><td>${esc(v[6])}</td>
             <td style="white-space:nowrap;">${renderStatusSelect(v[7], idx)}</td>
@@ -1690,10 +1806,9 @@
           </tr>`;
       }
 
-      const srcOpts = SRC_LIST.map(opt => `<option value="${esc(opt)}" ${v[0] === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('');
       return `
         <tr data-row-idx="${idx}" style="${rowBg ? `background:${rowBg};` : ''}">
-          <td><select class="cell-edit" data-col="0">${srcOpts}</select></td>
+          <td style="white-space:nowrap;">${renderSourceSelect(v[0], idx)}</td>
           <td style="text-align:center;white-space:nowrap;">${esc(v[1])}</td>
           <td><input type="text" class="cell-edit" data-col="2" value="${esc(v[2])}"></td>
           <td><input type="text" class="cell-edit" data-col="3" value="${esc(v[3])}"></td>
@@ -1719,11 +1834,26 @@
       if (tr) highlightRowFocus(tr, false);
     });
 
+    $$('.row-source-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
+      const idx = Number(sel.getAttribute('data-idx'));
+      const rows = getRowsForNode(currentNodeId);
+      const rowObj = rows[idx];
+      if (!rowObj) return;
+      setRowField(rowObj, idx, 0, sel.value);
+      rows[idx] = rowObj;
+      persist();
+      renderMain();
+      restoreRowFocusByIdx(mainEl, idx);
+      toast(`Đã cập nhật nguồn: ${rowObj.src}`);
+    }));
+
     $$('.row-status-select', mainEl).forEach(sel => sel.addEventListener('change', () => {
       const idx = Number(sel.getAttribute('data-idx'));
-      const rowObj = getRowsForNode(currentNodeId)[idx];
+      const rows = getRowsForNode(currentNodeId);
+      const rowObj = rows[idx];
       if (!rowObj) return;
       setRowField(rowObj, idx, 7, sel.value);
+      rows[idx] = rowObj;
       persist();
       renderMain();
       restoreRowFocusByIdx(mainEl, idx);
@@ -1753,13 +1883,15 @@
     if (V.edit) {
       $$('tbody tr[data-row-idx]', mainEl).forEach(tr => {
         const idx = Number(tr.getAttribute('data-row-idx'));
-        const rowObj = getRowsForNode(currentNodeId)[idx];
+        const rows = getRowsForNode(currentNodeId);
+        const rowObj = rows[idx];
         if (!rowObj) return;
         $$('.cell-edit', tr).forEach(inp => {
           const colIdx = Number(inp.getAttribute('data-col'));
           inp.addEventListener('change', () => {
             highlightRowFocus(tr, true);
             setRowField(rowObj, idx, colIdx, inp.value);
+            rows[idx] = rowObj;
             persist();
           });
         });
@@ -1892,7 +2024,7 @@
     if (payload && typeof payload === 'object') {
       const remoteUpdated = Number(payload.updatedAt || payload.ts || 0);
       const localUpdated = Number(ST.updatedAt || 0);
-      const shouldAcceptRemote = !ST.dirty || !remoteUpdated || !localUpdated || remoteUpdated >= localUpdated;
+      const shouldAcceptRemote = !ST.dirty || (remoteUpdated > 0 && localUpdated > 0 && remoteUpdated > localUpdated);
 
       if (shouldAcceptRemote) {
         if (Array.isArray(payload.sheets)) ST.sheets = clone(payload.sheets);
