@@ -77,7 +77,7 @@
     },
     {
       id: 'vat-tu-do-luong',
-      label: 'Vật tư Đo kiểm',
+      label: 'Vật tư Đo lường',
       icon: '📏',
       allowCreate: true,
       defaultGroup: 1,
@@ -106,8 +106,18 @@
       allowCreate: true,
       defaultGroup: 1,
       children: [
-         { id: 'tài sản cố định', label: 'tài sản cố định', icon: '📄', matchKeywords: ['tài sản cố định', 'tài sản cố định'] },
-         { id: 'Công cụ dụng cụ', label: 'Công cụ dụng cụ', icon: '📄', matchKeywords: ['Công cụ dụng cụ', 'Công cụ dụng cụ'] },
+        {
+          id: 'tai-san-co-dinh',
+          label: 'Tài sản cố định',
+          icon: '📄',
+          matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd', 'ts cố định', 'ts co dinh']
+        },
+        {
+          id: 'cong-cu-dung-cu',
+          label: 'Công cụ dụng cụ',
+          icon: '📄',
+          matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc', 'công cụ', 'dụng cụ']
+        }
       ]
     }
   ];
@@ -319,7 +329,9 @@
   function inferSourceFromRow(rawText, fallback = CFG.defaultSource || DEFAULT_SOURCE) {
     const f = fold(rawText);
     if (!f) return fallback;
-    if (/\bts\b|tai san|tài sản/.test(f)) return SRC_LIST.find(x => fold(x).includes('tai san')) || 'Tài sản';
+    if (/\bts\b|tai san|tài sản|tscd|ccdc|cong cu dung cu|công cụ dụng cụ/.test(f)) {
+      return SRC_LIST.find(x => fold(x).includes('tai san')) || 'Tài sản';
+    }
     if (/do kiem|đo kiểm|do luong|đo lường/.test(f)) return SRC_LIST.find(x => fold(x).includes('do kiem')) || 'Đo kiểm';
     if (/sua chua|sửa chữa|hu hong|hư hỏng|\bhong\b|\bhỏng\b|\bloi\b|\blỗi\b/.test(f)) return SRC_LIST.find(x => fold(x).includes('sua chua')) || 'Sửa chữa';
     if (/khong ro|không rõ|ko ro/.test(f)) return SRC_LIST.find(x => fold(x).includes('khong ro')) || 'Không rõ nguồn';
@@ -454,6 +466,42 @@
     });
   }
 
+  function ensureAssetSubfolders(nodes = []) {
+    const fixedChildren = [
+      {
+        id: 'tai-san-co-dinh',
+        label: 'Tài sản cố định',
+        icon: '📄',
+        matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd', 'ts cố định', 'ts co dinh']
+      },
+      {
+        id: 'cong-cu-dung-cu',
+        label: 'Công cụ dụng cụ',
+        icon: '📄',
+        matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc', 'công cụ', 'dụng cụ']
+      }
+    ];
+
+    return (Array.isArray(nodes) ? nodes : []).map(node => {
+      if (!node || typeof node !== 'object') return node;
+      const nextChildren = Array.isArray(node.children) ? ensureAssetSubfolders(node.children) : [];
+      if (node.id === 'tai-san') {
+        const mapById = new Map();
+        for (const ch of nextChildren) {
+          if (ch && ch.id) mapById.set(ch.id, ch);
+        }
+        for (const req of fixedChildren) {
+          if (!mapById.has(req.id)) mapById.set(req.id, req);
+        }
+        return Object.assign({}, node, {
+          allowCreate: true,
+          children: Array.from(mapById.values())
+        });
+      }
+      return Object.assign({}, node, { children: nextChildren });
+    });
+  }
+
   function buildSingleTransferRoot() {
     return {
       id: TRANSFER_FOLDER_ID,
@@ -475,7 +523,7 @@
   }
 
   function insertTransferNextToAsset(nodes = []) {
-    const cleaned = stripTransferFolderDeep(nodes);
+    const cleaned = ensureAssetSubfolders(stripTransferFolderDeep(nodes));
     const transferNode = buildSingleTransferRoot();
     const assetIdx = cleaned.findIndex(n => n && (n.id === 'tai-san' || fold(n.label).includes('tai san')));
     if (assetIdx >= 0) cleaned.splice(assetIdx + 1, 0, transferNode);
@@ -558,6 +606,12 @@
     if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
     const f = fold(raw);
     if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
+    if (f === 'tai-san-co-dinh' || f === 'tai san co dinh' || f === 'tscd') {
+      if (nodeById.has('tai-san-co-dinh')) return 'tai-san-co-dinh';
+    }
+    if (f === 'cong-cu-dung-cu' || f === 'cong cu dung cu' || f === 'ccdc') {
+      if (nodeById.has('cong-cu-dung-cu')) return 'cong-cu-dung-cu';
+    }
     if (f === 'alcatel-1850-1830' || f === 'alcatel 1850/1830' || f === 'alcatel 1850 1830') {
       if (nodeById.has('alcatel-1850-1830')) return 'alcatel-1850-1830';
     }
@@ -582,14 +636,26 @@
     if (explicitFolderId && nodeById.has(explicitFolderId)) {
       if (rowNorm._manualMoved) return explicitFolderId;
       const expEntry = nodeById.get(explicitFolderId);
-      if (expEntry && expEntry.node && (expEntry.node.isCustom || explicitFolderId === 'alcatel-1850-1830' || explicitFolderId === 'truyen-dan-khac')) {
+      if (expEntry && expEntry.node && (
+        expEntry.node.isCustom ||
+        explicitFolderId === 'alcatel-1850-1830' ||
+        explicitFolderId === 'truyen-dan-khac' ||
+        explicitFolderId === 'tai-san-co-dinh' ||
+        explicitFolderId === 'cong-cu-dung-cu'
+      )) {
         return explicitFolderId;
       }
     }
 
     if (fallbackNodeId && nodeById.has(fallbackNodeId)) {
       const fbEntry = nodeById.get(fallbackNodeId);
-      if (fbEntry && fbEntry.node && (fbEntry.node.isCustom || fallbackNodeId === 'alcatel-1850-1830' || fallbackNodeId === 'truyen-dan-khac')) {
+      if (fbEntry && fbEntry.node && (
+        fbEntry.node.isCustom ||
+        fallbackNodeId === 'alcatel-1850-1830' ||
+        fallbackNodeId === 'truyen-dan-khac' ||
+        fallbackNodeId === 'tai-san-co-dinh' ||
+        fallbackNodeId === 'cong-cu-dung-cu'
+      )) {
         return fallbackNodeId;
       }
     }
@@ -600,6 +666,8 @@
     const blob = fold(`${blockTitle} ${v[2] || ''} ${v[3] || ''} ${v[4] || ''} ${v[5] || ''} ${v[6] || ''} ${v[7] || ''}`);
 
     if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
+    if (bt.includes('tai san co dinh') || bt === 'tscd') return 'tai-san-co-dinh';
+    if (bt.includes('cong cu dung cu') || bt === 'ccdc') return 'cong-cu-dung-cu';
     if (bt.includes('alcatel') || bt.includes('1850') || bt.includes('1830') || bt.includes('1660') || bt.includes('1662')) {
       const hitAlcatel = flatNodes.find(e => e.node.id === 'alcatel-1850-1830' || fold(e.node.label).includes('alcatel'));
       if (hitAlcatel) return hitAlcatel.node.id;
@@ -624,6 +692,8 @@
     if (bt.includes('vt do kiem')) return 'vat-tu-do-luong';
     if (bt.includes('khong ro')) return 'vat-tu-khong-ro-nguon-goc';
 
+    if (blob.includes('tai san co dinh') || blob.includes('tscd')) return 'tai-san-co-dinh';
+    if (blob.includes('cong cu dung cu') || blob.includes('ccdc')) return 'cong-cu-dung-cu';
     if (blob.includes('xtc-10') || blob.includes('xtc10')) return 'xtc10';
     if (blob.includes('mtc-9') || blob.includes('mtc9')) return 'mtc9';
     if (blob.includes('otc-') || blob.includes('otc9')) return 'otc9';
@@ -1119,7 +1189,10 @@
     const targetNodeId = payload.targetNodeId || V.activeId || (flatNodes[0] && flatNodes[0].node.id);
     if (!targetNodeId) return;
     const rows = getRowsForNode(targetNodeId);
-    const src = normalizeSource(payload.src || (V.sourceFilter !== 'ALL' ? V.sourceFilter : CFG.defaultSource), CFG.defaultSource);
+    const defaultSrcForTarget = (targetNodeId === 'tai-san' || targetNodeId === 'tai-san-co-dinh' || targetNodeId === 'cong-cu-dung-cu')
+      ? 'Tài sản'
+      : (V.sourceFilter !== 'ALL' ? V.sourceFilter : CFG.defaultSource);
+    const src = normalizeSource(payload.src || defaultSrcForTarget, CFG.defaultSource);
     const status = normalizeStatus(payload.status || (targetNodeId === TRANSFER_FOLDER_ID ? 'BBBG' : ''));
     const newRow = normalizeRow({
       i: 'u' + uid(),
@@ -1150,7 +1223,9 @@
     const leafEntries = flatNodes.filter(e => isLeafNode(e.node));
     const chosenId = defaultNodeId && nodeById.has(defaultNodeId) ? defaultNodeId : (leafEntries[0] && leafEntries[0].node.id) || '';
     const folderOpts = leafEntries.map(e => `<option value="${esc(e.node.id)}" ${e.node.id === chosenId ? 'selected' : ''}>${esc(e.pathNodes.map(x => x.label).join(' / '))}</option>`).join('');
-    const defaultSrc = V.sourceFilter !== 'ALL' ? V.sourceFilter : CFG.defaultSource;
+    const defaultSrc = (chosenId === 'tai-san' || chosenId === 'tai-san-co-dinh' || chosenId === 'cong-cu-dung-cu')
+      ? 'Tài sản'
+      : (V.sourceFilter !== 'ALL' ? V.sourceFilter : CFG.defaultSource);
     const srcOpts = SRC_LIST.map(s => `<option value="${esc(s)}" ${s === defaultSrc ? 'selected' : ''}>${esc(s)}</option>`).join('');
     const statusOpts = STATUS_OPTIONS.map(st => `<option value="${esc(st)}">${st ? esc(st) : '-- Chọn trạng thái --'}</option>`).join('');
     const lookups = collectCatalogLookups();
