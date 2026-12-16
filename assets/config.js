@@ -60,7 +60,7 @@
     },
     {
       id: 'vat-tu-do-luong',
-      label: 'Vật tư Đo lường',
+      label: 'Vật tư Đo kiểm',
       icon: '📏',
       allowCreate: true,
       defaultGroup: 1,
