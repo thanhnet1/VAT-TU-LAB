@@ -2,6 +2,7 @@
    assets/app.js – VẬT TƯ – TÀI SẢN
    - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
+   - Mỗi thư mục "Tài sản cố định" và "Công cụ dụng cụ" chỉ xuất hiện duy nhất 1 lần
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
@@ -13,7 +14,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.11.23-2';
+  const BUILD = '2026.12.16-7';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -466,6 +467,40 @@
     });
   }
 
+  function canonicalFolderKey(node) {
+    if (!node || typeof node !== 'object') return '';
+    if (node.id === 'tai-san-co-dinh' || fold(node.label) === 'tai san co dinh' || fold(node.label) === 'tscd') {
+      return 'canon:tai-san-co-dinh';
+    }
+    if (node.id === 'cong-cu-dung-cu' || fold(node.label) === 'cong cu dung cu' || fold(node.label) === 'ccdc') {
+      return 'canon:cong-cu-dung-cu';
+    }
+    return '';
+  }
+
+  function dedupeSiblingNodes(nodes = []) {
+    const seenIds = new Set();
+    const seenCanon = new Set();
+    const out = [];
+
+    for (const raw of (Array.isArray(nodes) ? nodes : [])) {
+      if (!raw || typeof raw !== 'object') continue;
+      const canon = canonicalFolderKey(raw);
+      if (raw.id && seenIds.has(raw.id)) continue;
+      if (canon && seenCanon.has(canon)) continue;
+      if (raw.id) seenIds.add(raw.id);
+      if (canon) seenCanon.add(canon);
+
+      const copy = Object.assign({}, raw, {
+        children: Array.isArray(raw.children) ? dedupeSiblingNodes(raw.children) : []
+      });
+      if (canon === 'canon:tai-san-co-dinh') copy.id = 'tai-san-co-dinh';
+      if (canon === 'canon:cong-cu-dung-cu') copy.id = 'cong-cu-dung-cu';
+      out.push(copy);
+    }
+    return out;
+  }
+
   function ensureAssetSubfolders(nodes = []) {
     const fixedChildren = [
       {
@@ -482,20 +517,35 @@
       }
     ];
 
-    return (Array.isArray(nodes) ? nodes : []).map(node => {
+    return dedupeSiblingNodes(nodes).map(node => {
       if (!node || typeof node !== 'object') return node;
       const nextChildren = Array.isArray(node.children) ? ensureAssetSubfolders(node.children) : [];
       if (node.id === 'tai-san') {
-        const mapById = new Map();
+        const merged = [];
+        const usedIds = new Set();
+        const usedCanon = new Set();
+
         for (const ch of nextChildren) {
-          if (ch && ch.id) mapById.set(ch.id, ch);
+          const canon = canonicalFolderKey(ch);
+          if (ch && ch.id && usedIds.has(ch.id)) continue;
+          if (canon && usedCanon.has(canon)) continue;
+          if (ch && ch.id) usedIds.add(ch.id);
+          if (canon) usedCanon.add(canon);
+          merged.push(ch);
         }
+
         for (const req of fixedChildren) {
-          if (!mapById.has(req.id)) mapById.set(req.id, req);
+          const canon = canonicalFolderKey(req);
+          if (!usedIds.has(req.id) && (!canon || !usedCanon.has(canon))) {
+            usedIds.add(req.id);
+            if (canon) usedCanon.add(canon);
+            merged.push(req);
+          }
         }
+
         return Object.assign({}, node, {
           allowCreate: true,
-          children: Array.from(mapById.values())
+          children: dedupeSiblingNodes(merged)
         });
       }
       return Object.assign({}, node, { children: nextChildren });
@@ -528,7 +578,7 @@
     const assetIdx = cleaned.findIndex(n => n && (n.id === 'tai-san' || fold(n.label).includes('tai san')));
     if (assetIdx >= 0) cleaned.splice(assetIdx + 1, 0, transferNode);
     else cleaned.push(transferNode);
-    return cleaned;
+    return dedupeSiblingNodes(cleaned);
   }
 
   CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
@@ -541,15 +591,23 @@
             .filter(ch => !(deletedMap && deletedMap[ch.id] && isDeletableFolderId(ch.id, customMap)))
         : [];
       const extra = Array.isArray(customMap[node.id])
-        ? customMap[node.id].filter(x => x && x.id !== TRANSFER_FOLDER_ID && !(deletedMap && deletedMap[x.id]))
+        ? customMap[node.id].filter(x => {
+            if (!x || x.id === TRANSFER_FOLDER_ID) return false;
+            if (deletedMap && deletedMap[x.id]) return false;
+            const canon = canonicalFolderKey(x);
+            if (canon === 'canon:tai-san-co-dinh' || canon === 'canon:cong-cu-dung-cu') return false;
+            return true;
+          })
         : [];
-      return Object.assign({}, node, { children: [...children, ...extra] });
+      return Object.assign({}, node, { children: dedupeSiblingNodes([...children, ...extra]) });
     });
     return insertTransferNextToAsset(mapped);
   }
 
   function isDeletableFolderId(nodeId, customMap = {}) {
-    if (!nodeId || nodeId === TRANSFER_FOLDER_ID) return false;
+    if (!nodeId || nodeId === TRANSFER_FOLDER_ID || nodeId === 'tai-san-co-dinh' || nodeId === 'cong-cu-dung-cu') {
+      return false;
+    }
     return Object.values(customMap || {}).some(arr => Array.isArray(arr) && arr.some(x => x && x.id === nodeId));
   }
 
@@ -584,7 +642,9 @@
   rebuildTreeIndex();
 
   function isDeletableFolder(nodeId) {
-    if (!nodeId || nodeId === TRANSFER_FOLDER_ID) return false;
+    if (!nodeId || nodeId === TRANSFER_FOLDER_ID || nodeId === 'tai-san-co-dinh' || nodeId === 'cong-cu-dung-cu') {
+      return false;
+    }
     const entry = nodeById.get(nodeId);
     if (!entry || !entry.parentId) return false;
     const node = entry.node || {};
@@ -1454,8 +1514,19 @@
     const rawName = prompt(`Nhập tên thư mục mới trong "${parentEntry ? parentEntry.node.label : 'Thư mục'}":`);
     if (!rawName || !rawName.trim()) return;
     const cleanName = rawName.trim();
-    const newId = 'folder-' + uid();
+    const foldedName = fold(cleanName);
+    if (foldedName === 'tai san co dinh' || foldedName === 'tscd') {
+      openNodeInSheet('tai-san-co-dinh');
+      toast('Thư mục "Tài sản cố định" đã có sẵn');
+      return;
+    }
+    if (foldedName === 'cong cu dung cu' || foldedName === 'ccdc') {
+      openNodeInSheet('cong-cu-dung-cu');
+      toast('Thư mục "Công cụ dụng cụ" đã có sẵn');
+      return;
+    }
 
+    const newId = 'folder-' + uid();
     delete deletedFolders[newId];
     if (!Array.isArray(customFoldersByParent[resolvedParentId])) customFoldersByParent[resolvedParentId] = [];
     customFoldersByParent[resolvedParentId].push({
@@ -1465,7 +1536,7 @@
       isCustom: true,
       isDynamicGroup: true,
       allowCreate: true,
-      matchKeywords: [fold(cleanName)]
+      matchKeywords: [foldedName]
     });
 
     rebuildTreeIndex();
