@@ -1,8 +1,8 @@
 /* =====================================================================
-   app.js – VẬT TƯ – TÀI SẢN
+   assets/app.js – VẬT TƯ – TÀI SẢN
+   - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
-   - Tự động nhận dữ liệu mới từ các file data_*.js khi version cập nhật
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
@@ -20,6 +20,97 @@
   const TRANSFER_FOLDER_LABEL = 'VT-TS điều chuyển';
   const STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
 
+  const DEFAULT_TREE_MENU = [
+    {
+      id: 'truyen-dan-thiet-bi',
+      label: 'Truyền dẫn & Thiết bị',
+      icon: '📡',
+      allowCreate: true,
+      defaultGroup: 0,
+      children: [
+        {
+          id: 'thiet-bi-ip',
+          label: 'Thiết bị IP',
+          icon: '🖧',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-quang-wdm',
+          label: 'Thiết bị Quang / WDM',
+          icon: '💡',
+          allowCreate: true,
+          children: [
+            { id: 'xtc10', label: 'XTC10', icon: '📄', matchKeywords: ['xtc10', 'xtc-10'] },
+            { id: 'mtc9', label: 'MTC9', icon: '📄', matchKeywords: ['mtc9', 'mtc-9'] },
+            { id: 'otc9', label: 'OTC9', icon: '📄', matchKeywords: ['otc9', 'otc-'] },
+            { id: 'ciena-5430', label: 'Ciena 5430 / 6500T', icon: '📄', matchKeywords: ['5430', '6500t', '6500'] },
+            { id: 'ciena-ome', label: 'Ciena OME', icon: '📄', matchKeywords: ['ome'] },
+            { id: 'ciena-bb', label: 'Ciena BB', icon: '📄', matchKeywords: ['ciena bb', 'bb'] },
+            { id: 'nokia-bb', label: 'Nokia BB', icon: '📄', matchKeywords: ['nokia', 'bb1', '3kc'] },
+            { id: 'hw-6800', label: 'Huawei OSN 6800', icon: '📄', matchKeywords: ['6800', 'hw 6800', 'hw6800', 'pss16', 'pss-16', 'pss-64'] },
+            { id: 'hw-8800', label: 'Huawei OSN 8800', icon: '📄', matchKeywords: ['8800', 'hw 8800', 'hw8800', 'osn8800'] },
+            { id: 'hw-7500', label: 'Huawei OSN 7500', icon: '📄', matchKeywords: ['7500', 'hw 7500', 'hw7500'] },
+            { id: 'hw-3500', label: 'Huawei OSN 3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500'] },
+            { id: 'hw-3900', label: 'Huawei OSN 3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900'] },
+            { id: 'ribbon-ericson', label: 'Ribbon / Ericsson', icon: '📄', matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255'] },
+            { id: 'alcatel-1850-1830', label: 'Alcatel 1850/1830', icon: '📄', matchKeywords: ['alcatel', '1850', '1830', '1660', '1662'] },
+            { id: 'truyen-dan-khac', label: 'Truyền dẫn khác', icon: '📄', matchKeywords: ['truyen dan khac', 'truyền dẫn khác'] }
+          ]
+        },
+        {
+          id: 'thiet-bi-vsat',
+          label: 'Thiết bị VSAT',
+          icon: '🛰',
+          allowCreate: true,
+          children: []
+        },
+        {
+          id: 'thiet-bi-vo-tuyen',
+          label: 'Thiết bị Vô tuyến',
+          icon: '📶',
+          allowCreate: true,
+          children: []
+        }
+      ]
+    },
+    {
+      id: 'vat-tu-do-luong',
+      label: 'Vật tư Đo lường',
+      icon: '📏',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-sua-chua',
+      label: 'Vật tư Sửa chữa',
+      icon: '🛠',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'vat-tu-khong-ro-nguon-goc',
+      label: 'Vật tư Không rõ nguồn gốc',
+      icon: '❓',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    },
+    {
+      id: 'tai-san',
+      label: 'Tài sản',
+      icon: '🏛',
+      allowCreate: true,
+      defaultGroup: 1,
+      children: []
+    }
+  ];
+
+  const RAW_CFG = window.APP_CONFIG || {};
+  const hasConfiguredTree = Array.isArray(RAW_CFG.treeMenu) && RAW_CFG.treeMenu.length > 0;
+
   const CFG = Object.assign({
     title: 'Tài sản – Vật tư Truyền dẫn LAB',
     subtitle: '',
@@ -34,8 +125,10 @@
     sheetLabels: {},
     colorMeaning: {},
     maxSearchResults: 400,
-    treeMenu: []
-  }, window.APP_CONFIG || {});
+    treeMenu: hasConfiguredTree ? RAW_CFG.treeMenu : DEFAULT_TREE_MENU
+  }, RAW_CFG, {
+    treeMenu: hasConfiguredTree ? RAW_CFG.treeMenu : DEFAULT_TREE_MENU
+  });
 
   const SRC_LIST = Array.isArray(CFG.sourceOptions) && CFG.sourceOptions.length
     ? CFG.sourceOptions
@@ -184,14 +277,26 @@
   }
 
   function getSyncStatusInfo() {
-    const role = localStorage.getItem('lab_user_role') || localStorage.getItem('sync_role') || '';
-    const username = localStorage.getItem('lab_username') || localStorage.getItem('sync_user') || '';
+    const role = localStorage.getItem('lab_user_role') || localStorage.getItem('sync_role') || localStorage.getItem('vat_tu_role') || '';
+    const username = localStorage.getItem('lab_username') || localStorage.getItem('sync_user') || localStorage.getItem('vat_tu_user') || '';
     const accountLabel = username ? `${username}${role ? ' (' + role + ')' : ''}` : 'Tự động đồng bộ';
     const btnSync = $('#btnSync');
-    const isConnected = !!(btnSync && !btnSync.classList.contains('sync-off') && !btnSync.classList.contains('sync-login'));
-    const syncText = btnSync && btnSync.querySelector('span')
-      ? btnSync.querySelector('span').textContent.trim()
-      : (isConnected ? 'Đã đồng bộ' : 'Đang kết nối');
+    const syncApi = window.Sync || {};
+    const hasCloudSession = !!(
+      syncApi.connected ||
+      syncApi.isConnected ||
+      syncApi.signedIn ||
+      syncApi.user ||
+      localStorage.getItem('lab_sync_token') ||
+      localStorage.getItem('sync_token') ||
+      localStorage.getItem('firebase_user')
+    );
+    const isConnected = !!(
+      hasCloudSession ||
+      (btnSync && !btnSync.classList.contains('sync-off') && !btnSync.classList.contains('sync-login'))
+    );
+    const btnText = btnSync && btnSync.querySelector('span') ? btnSync.querySelector('span').textContent.trim() : '';
+    const syncText = btnText || (isConnected ? 'Đã đồng bộ' : 'Chỉ trên máy');
     return { accountLabel, role, syncText, isConnected };
   }
 
@@ -294,8 +399,10 @@
       src = r.src ? normalizeSource(r.src, fallbackSrc) : inferSourceFromRow(`${tenVT} ${ghiChu}`, fallbackSrc);
     }
 
+    const resolvedFolderId = r.folderId || sheetId || '';
     return Object.assign({}, r, {
-      folderId: r.folderId || sheetId || '',
+      folderId: resolvedFolderId,
+      _manualMoved: !!r._manualMoved,
       src,
       status: trangThai,
       v: [src, stt, tenVT, serial, maVT, partNo, ghiChu, trangThai]
@@ -310,7 +417,7 @@
       isDynamicGroup: true,
       allowCreate: false,
       children: [],
-      matchKeywords: ['vt-ts dieu chuyen', 'dieu chuyen', 'bbbg', 'pxk', 'ban giao']
+      matchKeywords: ['vt-ts dieu chuyen', 'bbbg', 'pxk', 'ban giao']
     };
   }
 
@@ -333,14 +440,24 @@
 
   CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
 
-  function cloneTreeWithCustomFolders(nodes = [], customMap = {}) {
+  function cloneTreeWithCustomFolders(nodes = [], customMap = {}, deletedMap = {}) {
     const mapped = (Array.isArray(nodes) ? nodes : []).map(node => {
       if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
-      const children = Array.isArray(node.children) ? cloneTreeWithCustomFolders(node.children, customMap) : [];
-      const extra = Array.isArray(customMap[node.id]) ? customMap[node.id].filter(x => x && x.id !== TRANSFER_FOLDER_ID) : [];
+      const children = Array.isArray(node.children)
+        ? cloneTreeWithCustomFolders(node.children, customMap, deletedMap)
+            .filter(ch => !(deletedMap && deletedMap[ch.id] && isDeletableFolderId(ch.id, customMap)))
+        : [];
+      const extra = Array.isArray(customMap[node.id])
+        ? customMap[node.id].filter(x => x && x.id !== TRANSFER_FOLDER_ID && !(deletedMap && deletedMap[x.id]))
+        : [];
       return Object.assign({}, node, { children: [...children, ...extra] });
     });
     return insertTransferNextToAsset(mapped);
+  }
+
+  function isDeletableFolderId(nodeId, customMap = {}) {
+    if (!nodeId || nodeId === TRANSFER_FOLDER_ID) return false;
+    return Object.values(customMap || {}).some(arr => Array.isArray(arr) && arr.some(x => x && x.id === nodeId));
   }
 
   function flattenTree(nodes = [], parentId = null, ancestors = []) {
@@ -362,7 +479,11 @@
   let nodeById = new Map();
 
   function rebuildTreeIndex() {
-    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu || [], customFoldersByParent);
+    const sourceTree = (Array.isArray(window.APP_CONFIG?.treeMenu) && window.APP_CONFIG.treeMenu.length)
+      ? window.APP_CONFIG.treeMenu
+      : (CFG.treeMenu && CFG.treeMenu.length ? CFG.treeMenu : DEFAULT_TREE_MENU);
+    CFG.treeMenu = insertTransferNextToAsset(sourceTree);
+    activeTree = cloneTreeWithCustomFolders(CFG.treeMenu, customFoldersByParent, deletedFolders);
     flatNodes = flattenTree(activeTree);
     nodeById = new Map(flatNodes.map(item => [item.node.id, item]));
   }
@@ -391,7 +512,7 @@
     if (nodeById.has(raw)) return raw;
     if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
     const f = fold(raw);
-    if (f.includes('dieu chuyen') || f === TRANSFER_FOLDER_ID) return TRANSFER_FOLDER_ID;
+    if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (CFG.blockRouteMap) {
       for (const [k, targetId] of Object.entries(CFG.blockRouteMap)) {
         if ((f === fold(k) || f.includes(fold(k))) && nodeById.has(targetId)) return targetId;
@@ -406,11 +527,20 @@
   }
 
   function classifyRowTarget(sheetId, blockTitle, rowNorm, fallbackNodeId) {
-    // Nếu dòng đã được gán thư mục cụ thể (ví dụ thư mục mới tạo hoặc dòng vừa chuyển) thì giữ nguyên
-    if (rowNorm && rowNorm.folderId && nodeById.has(rowNorm.folderId)) {
-      const entry = nodeById.get(rowNorm.folderId);
-      if (entry && (entry.node.isCustom || rowNorm._manualMoved)) {
-        return rowNorm.folderId;
+    // 1. Ưu tiên tuyệt đối thư mục đích nếu dòng đã được gán thủ công hoặc thuộc thư mục mới/tuỳ chỉnh hợp lệ
+    const explicitFolderId = rowNorm && rowNorm.folderId ? String(rowNorm.folderId).trim() : '';
+    if (explicitFolderId && nodeById.has(explicitFolderId)) {
+      const explicitEntry = nodeById.get(explicitFolderId);
+      if (rowNorm._manualMoved || (explicitEntry && explicitEntry.node && explicitEntry.node.isCustom)) {
+        return explicitFolderId;
+      }
+    }
+
+    // 2. Nếu sheet / block đã ánh xạ trực tiếp tới thư mục cụ thể (ví dụ thư mục mới thêm trong treeMenu)
+    if (fallbackNodeId && nodeById.has(fallbackNodeId)) {
+      const fbEntry = nodeById.get(fallbackNodeId);
+      if (fbEntry && fbEntry.node && fbEntry.node.isCustom) {
+        return fallbackNodeId;
       }
     }
 
@@ -419,10 +549,14 @@
     const v = rowNorm.v || [];
     const blob = fold(`${blockTitle} ${v[2] || ''} ${v[3] || ''} ${v[4] || ''} ${v[5] || ''} ${v[6] || ''} ${v[7] || ''}`);
 
-    if (bt.includes('dieu chuyen')) return TRANSFER_FOLDER_ID;
+    if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (bt.includes('alcatel') || bt.includes('1850') || bt.includes('1830') || bt.includes('1660') || bt.includes('1662')) {
-      const hitAlcatel = flatNodes.find(e => fold(e.node.label).includes('alcatel'));
+      const hitAlcatel = flatNodes.find(e => e.node.id === 'alcatel-1850-1830' || fold(e.node.label).includes('alcatel'));
       if (hitAlcatel) return hitAlcatel.node.id;
+    }
+    if (bt.includes('truyen dan khac')) {
+      const hitOther = flatNodes.find(e => e.node.id === 'truyen-dan-khac' || fold(e.node.label).includes('truyen dan khac'));
+      if (hitOther) return hitOther.node.id;
     }
     if (bt === 'xtc10') return 'xtc10';
     if (bt === 'mtc9') return 'mtc9';
@@ -464,11 +598,12 @@
     if (blob.includes('ko ro nguon') || blob.includes('khong ro nguon')) return 'vat-tu-khong-ro-nguon-goc';
 
     if (fallbackNodeId && nodeById.has(fallbackNodeId)) return fallbackNodeId;
+    if (explicitFolderId && nodeById.has(explicitFolderId)) return explicitFolderId;
     if (sheetId === 'trang-tinh14') return 'vat-tu-sua-chua';
     if (sheetId === 'vt-do-kiem') return 'vat-tu-do-luong';
     if (sheetId === 'khong-ro-ng' || sheetId === 'hang-ton-kho' || sheetId === 'ton-kho-xvt-26-10-2026') return 'vat-tu-khong-ro-nguon-goc';
     if (rowNorm.src === 'Tài sản') return 'tai-san';
-    return flatNodes[0] ? flatNodes[0].node.id : 'truyen-dan-thiet-bi';
+    return 'vat-tu-khong-ro-nguon-goc';
   }
 
   function dedupeRowArray(rows, cols, sheetId, seenSet = new Set()) {
@@ -479,6 +614,7 @@
       if (seenSet.has(key)) return;
       seenSet.add(key);
       norm.i = key;
+      norm.folderId = norm.folderId || sheetId || '';
       norm.r = out.length + 1;
       norm.v[1] = String(out.length + 1);
       out.push(norm);
@@ -516,11 +652,11 @@
             const norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, sh.id);
             const destId = classifyRowTarget(sh.id, blk.title, norm, blkTarget);
             if (!store[destId]) store[destId] = [];
-            norm.folderId = destId;
             const key = norm.i || `${destId}:${idx}:${fold(norm.v.slice(2, 7).join('|'))}`;
             if (seenGlobal.has(key)) return;
             seenGlobal.add(key);
             norm.i = key;
+            norm.folderId = destId;
             norm.r = store[destId].length + 1;
             norm.v[1] = String(norm.r);
             store[destId].push(norm);
@@ -529,16 +665,16 @@
       }
     }
 
-    // Bảo toàn dữ liệu trong các thư mục hiện tại (đặc biệt thư mục mới tạo) nếu chưa có trong sheets
+    // Bảo toàn dữ liệu trong các thư mục hiện có nếu sheets đến từ nguồn chưa có thư mục mới
     if (preserveMap && typeof preserveMap === 'object') {
       for (const [folderId, arr] of Object.entries(preserveMap)) {
         if (!nodeById.has(folderId) || !Array.isArray(arr) || !arr.length) continue;
         if (!Array.isArray(store[folderId])) store[folderId] = [];
         for (const r of arr) {
           const norm = normalizeRow(r, store[folderId].length, CFG.defaultSource, STANDARD_COLS, folderId);
-          norm.folderId = folderId;
           if (!seenGlobal.has(norm.i)) {
             seenGlobal.add(norm.i);
+            norm.folderId = folderId;
             norm.r = store[folderId].length + 1;
             norm.v[1] = String(norm.r);
             store[folderId].push(norm);
@@ -548,18 +684,6 @@
     }
 
     return store;
-  }
-
-  function countTotalRowsInSheets(sheets) {
-    if (!Array.isArray(sheets)) return 0;
-    let total = 0;
-    for (const sh of sheets) {
-      if (!sh || !Array.isArray(sh.blocks)) continue;
-      for (const b of sh.blocks) {
-        if (b && Array.isArray(b.rows)) total += b.rows.length;
-      }
-    }
-    return total;
   }
 
   let DATA = { meta: { source: 'LAB', generated: '', version: '' }, sheets: [] };
@@ -574,6 +698,12 @@
     sourceFilter: 'ALL',
     treeCollapsed: {}
   };
+
+  function getExternalBaseline() {
+    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) return window.APP_DATA;
+    if (window.LAB_DATA && Array.isArray(window.LAB_DATA.sheets) && window.LAB_DATA.sheets.length) return window.LAB_DATA;
+    return window.APP_DATA || window.LAB_DATA || null;
+  }
 
   function getCurrentFolderQuery() {
     return (V.folderQuery && V.folderQuery.trim()) ? V.folderQuery : (V.query || '');
@@ -595,6 +725,7 @@
   }
 
   function syncPublicHandles() {
+    window.APP_DATA = DATA;
     if (window.LabApp) {
       window.LabApp.DATA = DATA;
       window.LabApp.ST = ST;
@@ -630,8 +761,7 @@
   function ensureIds(sheets) {
     if (!Array.isArray(sheets)) return;
     const seen = new Set();
-    sheets.forEach(s => s && Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
-      if (!b) return;
+    sheets.forEach(s => Array.isArray(s.blocks) && s.blocks.forEach((b, bi) => {
       if (!Array.isArray(b.cols) || !b.cols.length) b.cols = STANDARD_COLS.slice();
       b.rows = dedupeRowArray(b.rows, b.cols, s.id, seen);
       b.rows.forEach(r => { if (!r.i) r.i = r.r ? `${s.id}:${bi}:${r.r}` : 'u' + uid(); });
@@ -639,12 +769,12 @@
   }
 
   function syncStoreFromST() {
-    const prevStoreSnapshot = clone(storeData);
+    const prevMap = clone(storeData);
     if (ST && ST.customFolders && typeof ST.customFolders === 'object') customFoldersByParent = clone(ST.customFolders);
     if (ST && ST.deletedFolders && typeof ST.deletedFolders === 'object') deletedFolders = clone(ST.deletedFolders);
     rebuildTreeIndex();
     ensureIds(ST.sheets || []);
-    storeData = buildStoreFromSheets(ST.sheets || [], prevStoreSnapshot);
+    storeData = buildStoreFromSheets(ST.sheets || [], prevMap);
     ST.sheets = buildSheetsFromStore(storeData);
     syncPublicHandles();
   }
@@ -666,16 +796,16 @@
   }
 
   function loadState() {
+    const ext = getExternalBaseline();
+    if (ext) DATA = ext;
+
     try {
       const saved = JSON.parse(localStorage.getItem(LS('state')) || 'null');
       if (saved && Array.isArray(saved.sheets)) {
         const metaVer = (DATA && DATA.meta && DATA.meta.version) || '';
-        const baselineRowsCount = countTotalRowsInSheets(DATA && DATA.sheets);
-        const savedRowsCount = countTotalRowsInSheets(saved.sheets);
-        const versionMatched = !metaVer || saved.ver === metaVer;
-        const canReuseSaved = saved.dirty || (versionMatched && (savedRowsCount > 0 || baselineRowsCount === 0));
-
-        if (canReuseSaved) {
+        const hasDataSheets = !!(DATA && Array.isArray(DATA.sheets) && DATA.sheets.length);
+        const savedHasRows = saved.sheets.some(s => Array.isArray(s.blocks) && s.blocks.some(b => Array.isArray(b.rows) && b.rows.length));
+        if ((!metaVer || saved.ver === metaVer || saved.dirty) && (savedHasRows || !hasDataSheets || saved.dirty)) {
           customFoldersByParent = (saved.customFolders && typeof saved.customFolders === 'object')
             ? clone(saved.customFolders)
             : ((saved.slips && saved.slips._customFolders && typeof saved.slips._customFolders === 'object')
@@ -719,23 +849,49 @@
     }
   }
 
+  function triggerCloudPush() {
+    const s = window.Sync;
+    if (!s) return;
+    if (typeof s.schedule === 'function') s.schedule(200);
+    else if (typeof s.push === 'function') s.push();
+    else if (typeof s.save === 'function') s.save();
+    else if (typeof s.syncNow === 'function') s.syncNow();
+  }
+
+  function triggerCloudPull() {
+    const s = window.Sync;
+    if (!s) return;
+    try {
+      if (typeof s.pull === 'function') {
+        const res = s.pull();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.fetch === 'function') {
+        const res = s.fetch();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.syncNow === 'function') {
+        s.syncNow();
+      }
+    } catch (_) {}
+  }
+
   function persist() {
     ST.dirty = true;
     ST.updatedAt = Date.now();
     const d = $('#dirty');
     if (d) d.hidden = false;
     saveLocal();
-    if (window.Sync && typeof window.Sync.schedule === 'function') window.Sync.schedule(200);
+    triggerCloudPush();
   }
 
   function resetToBaseline() {
+    const ext = getExternalBaseline();
+    if (ext) DATA = ext;
     localStorage.removeItem(LS('state'));
-    localStorage.removeItem(LS('baseline_ver'));
     hydrateFromBaseline(false);
     const d = $('#dirty');
     if (d) d.hidden = true;
     saveLocal();
-    if (window.Sync && typeof window.Sync.schedule === 'function') window.Sync.schedule(200);
+    triggerCloudPush();
   }
 
   const sheetById = id => (ST && ST.sheets ? ST.sheets.find(s => s.id === id) : null);
@@ -1102,8 +1258,11 @@
   }
 
   function createFolderUnder(parentId) {
-    const parentEntry = nodeById.get(parentId) || nodeById.get('thiet-bi-ip') || flatNodes[0];
-    const resolvedParentId = parentEntry ? parentEntry.node.id : 'thiet-bi-ip';
+    const candidateEntry = nodeById.get(parentId);
+    const parentEntry = (candidateEntry && candidateEntry.node.id !== TRANSFER_FOLDER_ID)
+      ? candidateEntry
+      : (nodeById.get('thiet-bi-quang-wdm') || nodeById.get('thiet-bi-ip') || flatNodes[0]);
+    const resolvedParentId = parentEntry ? parentEntry.node.id : 'thiet-bi-quang-wdm';
     const rawName = prompt(`Nhập tên thư mục mới trong "${parentEntry ? parentEntry.node.label : 'Thư mục'}":`);
     if (!rawName || !rawName.trim()) return;
     const cleanName = rawName.trim();
@@ -1199,7 +1358,7 @@
     const sb = $('#sidebar');
     if (!sb) return;
 
-    const treeTargetParent = V.activeId || 'thiet-bi-ip';
+    const treeTargetParent = (V.activeId && V.activeId !== TRANSFER_FOLDER_ID) ? V.activeId : 'thiet-bi-quang-wdm';
 
     const renderNodes = (nodes, depth = 0) => {
       if (!Array.isArray(nodes) || !nodes.length) return '';
@@ -1470,9 +1629,12 @@
 
     $$('[data-open-node]', mainEl).forEach(btn => btn.addEventListener('click', () => openNodeInSheet(btn.getAttribute('data-open-node'))));
     $('#btnOverviewTransfer', mainEl)?.addEventListener('click', () => openTransferModal(null));
-    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder(V.activeId || 'thiet-bi-ip'));
+    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder('thiet-bi-quang-wdm'));
     $('#btnOverviewAddItem', mainEl)?.addEventListener('click', () => openAddItemModal(V.activeId));
-    $('#btnOverviewSync', mainEl)?.addEventListener('click', () => { if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open(); });
+    $('#btnOverviewSync', mainEl)?.addEventListener('click', () => {
+      if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open();
+      else triggerCloudPull();
+    });
     $('#btnOverviewExportAll', mainEl)?.addEventListener('click', () => exportAllXlsx('vat-tu-tai-san-all-sheets.xlsx'));
   }
 
@@ -1702,6 +1864,7 @@
   }
 
   function render() {
+    rebuildTreeIndex();
     syncPublicHandles();
     syncSearchInputs();
     renderSidebar();
@@ -1721,17 +1884,35 @@
   }
 
   function refreshFromSync(remotePayload) {
-    if (remotePayload && typeof remotePayload === 'object') {
-      if (Array.isArray(remotePayload.sheets)) ST.sheets = clone(remotePayload.sheets);
-      if (remotePayload.customFolders && typeof remotePayload.customFolders === 'object') ST.customFolders = clone(remotePayload.customFolders);
-      else if (remotePayload.slips && remotePayload.slips._customFolders && typeof remotePayload.slips._customFolders === 'object') ST.customFolders = clone(remotePayload.slips._customFolders);
-      if (remotePayload.deletedFolders && typeof remotePayload.deletedFolders === 'object') ST.deletedFolders = clone(remotePayload.deletedFolders);
-      if (remotePayload.slips && typeof remotePayload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(remotePayload.slips));
-      if (typeof remotePayload.updatedAt === 'number' && remotePayload.updatedAt > 0) ST.updatedAt = remotePayload.updatedAt;
-      ST.dirty = false;
+    const prevStoreMap = clone(storeData);
+    const payload = (remotePayload && remotePayload.data && typeof remotePayload.data === 'object')
+      ? remotePayload.data
+      : remotePayload;
+
+    if (payload && typeof payload === 'object') {
+      const remoteUpdated = Number(payload.updatedAt || payload.ts || 0);
+      const localUpdated = Number(ST.updatedAt || 0);
+      const shouldAcceptRemote = !ST.dirty || !remoteUpdated || !localUpdated || remoteUpdated >= localUpdated;
+
+      if (shouldAcceptRemote) {
+        if (Array.isArray(payload.sheets)) ST.sheets = clone(payload.sheets);
+        if (payload.customFolders && typeof payload.customFolders === 'object') ST.customFolders = clone(payload.customFolders);
+        else if (payload.slips && payload.slips._customFolders && typeof payload.slips._customFolders === 'object') ST.customFolders = clone(payload.slips._customFolders);
+        if (payload.deletedFolders && typeof payload.deletedFolders === 'object') ST.deletedFolders = clone(payload.deletedFolders);
+        if (payload.slips && typeof payload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
+        if (remoteUpdated > 0) ST.updatedAt = remoteUpdated;
+        ST.dirty = false;
+      }
     }
 
-    syncStoreFromST();
+    if (ST && ST.customFolders && typeof ST.customFolders === 'object') customFoldersByParent = clone(ST.customFolders);
+    if (ST && ST.deletedFolders && typeof ST.deletedFolders === 'object') deletedFolders = clone(ST.deletedFolders);
+    rebuildTreeIndex();
+    ensureIds(ST.sheets || []);
+    storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
+    ST.sheets = buildSheetsFromStore(storeData);
+    syncPublicHandles();
+
     try {
       localStorage.setItem(LS('state'), JSON.stringify({
         ver: (DATA && DATA.meta && DATA.meta.version) || '',
@@ -1753,21 +1934,7 @@
     if (!nextData || !Array.isArray(nextData.sheets)) return;
     DATA = nextData;
     syncPublicHandles();
-
-    const prevVer = localStorage.getItem(LS('baseline_ver')) || '';
-    const curVer = (DATA.meta && DATA.meta.version) ? String(DATA.meta.version) : '';
-    const savedRaw = localStorage.getItem(LS('state'));
-    let savedObj = null;
-    try { savedObj = savedRaw ? JSON.parse(savedRaw) : null; } catch (_) {}
-
-    if ((curVer && curVer !== prevVer) || !savedObj || !savedObj.dirty) {
-      if (curVer) localStorage.setItem(LS('baseline_ver'), curVer);
-      hydrateFromBaseline(true);
-      saveLocal();
-    } else {
-      loadState();
-    }
-
+    loadState();
     parseHash();
     render();
   }
@@ -1899,9 +2066,13 @@
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) triggerCloudPull();
+    });
+    window.addEventListener('online', () => triggerCloudPull());
     window.addEventListener('hashchange', () => { parseHash(); render(); });
     window.addEventListener('lab:data-ready', e => {
-      const next = (e && e.detail) || window.APP_DATA;
+      const next = (e && e.detail) || getExternalBaseline();
       if (next && Array.isArray(next.sheets)) setBaselineData(next);
     });
     window.addEventListener('sync:status', () => renderMain());
@@ -1914,7 +2085,13 @@
     if (!window.Sync || typeof window.Sync.init !== 'function') return;
     try {
       const res = window.Sync.init(window.LabApp);
-      if (res && typeof res.then === 'function') res.then(() => { syncStoreFromST(); render(); }).catch(() => {});
+      const afterInit = () => {
+        syncStoreFromST();
+        triggerCloudPull();
+        render();
+      };
+      if (res && typeof res.then === 'function') res.then(afterInit).catch(afterInit);
+      else afterInit();
     } catch (_) {}
   }
 
@@ -1928,7 +2105,8 @@
         const sEl = $('#appSub');
         if (tEl) tEl.textContent = CFG.title || 'Tài sản – Vật tư Truyền dẫn LAB';
         if (sEl) sEl.textContent = CFG.subtitle || '';
-        if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets)) DATA = window.APP_DATA;
+        const ext = getExternalBaseline();
+        if (ext && Array.isArray(ext.sheets)) DATA = ext;
         syncPublicHandles();
         loadState();
         parseHash();
@@ -1943,18 +2121,20 @@
       }
     };
 
-    if (window.APP_DATA && Array.isArray(window.APP_DATA.sheets) && window.APP_DATA.sheets.length) {
+    const initialExt = getExternalBaseline();
+    if (window.__DATA_ALL_LOADED && initialExt && Array.isArray(initialExt.sheets)) {
       finishBoot();
       return;
     }
-    const waitTimer = setTimeout(finishBoot, 400);
+    const waitTimer = setTimeout(finishBoot, 600);
     window.addEventListener('lab:data-ready', () => { clearTimeout(waitTimer); finishBoot(); }, { once: true });
   }
 
   window.LabApp = {
     ver: BUILD, CFG, DATA, ST, V, esc, normalizeSource, sheetById, labelOf, isStock, stockRows, touch,
     saveLocal, persist, resetToBaseline, refresh: refreshFromSync, setData: setBaselineData,
-    toast, openAddItemModal, openTransferModal, deleteCustomFolder, getActiveSearchQuery
+    toast, openAddItemModal, openTransferModal, deleteCustomFolder, getActiveSearchQuery,
+    pullCloud: triggerCloudPull, pushCloud: triggerCloudPush
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
