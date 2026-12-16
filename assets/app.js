@@ -105,7 +105,10 @@
       icon: '🏛',
       allowCreate: true,
       defaultGroup: 1,
-      children: []
+      children: [
+         { id: 'tài sản cố định', label: 'tài sản cố định', icon: '📄', matchKeywords: ['tài sản cố định', 'tài sản cố định'] },
+         { id: 'Công cụ dụng cụ', label: 'Công cụ dụng cụ', icon: '📄', matchKeywords: ['Công cụ dụng cụ', 'Công cụ dụng cụ'] },
+      ]
     }
   ];
 
