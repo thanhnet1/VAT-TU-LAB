@@ -24,6 +24,12 @@
           icon: '📄',
           matchKeywords: ['MX960', 'MX960', 'MX960', 'MX960', 'MX960']
         },
+             {
+          id: 'MX2000',
+          label: 'MX2000',
+          icon: '📄',
+          matchKeywords: ['MX2000', 'MX2000', 'MX2000', 'MX2000', 'MX2000']
+        },
           ]
         },
         {
