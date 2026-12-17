@@ -17,7 +17,14 @@
           label: 'Thiết bị IP',
           icon: '🖧',
           allowCreate: true,
-          children: []
+          children: [
+             {
+          id: 'MX960',
+          label: 'MX960',
+          icon: '📄',
+          matchKeywords: ['MX960', 'MX960', 'MX960', 'MX960', 'MX960']
+        },
+          ]
         },
         {
           id: 'thiet-bi-quang-wdm',
