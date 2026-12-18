@@ -17,20 +17,7 @@
           label: 'Thiết bị IP',
           icon: '🖧',
           allowCreate: true,
-          children: [
-             {
-          id: 'MX960',
-          label: 'MX960',
-          icon: '📄',
-          matchKeywords: ['MX960', 'MX960', 'MX960', 'MX960', 'MX960']
-        },
-             {
-          id: 'MX2000',
-          label: 'MX2000',
-          icon: '📄',
-          matchKeywords: ['MX2000', 'MX2000', 'MX2000', 'MX2000', 'MX2000']
-        },
-          ]
+          children: []
         },
         {
           id: 'thiet-bi-quang-wdm',
@@ -73,7 +60,7 @@
     },
     {
       id: 'vat-tu-do-luong',
-      label: 'Vật tư Đo kiểm',
+      label: 'Vật tư Đo lường',
       icon: '📏',
       allowCreate: true,
       defaultGroup: 1,
@@ -127,13 +114,18 @@
     defaultSource: 'Không rõ nguồn',
     storageKey: 'vat-tu-tai-san-lab-v2',
     groupNames: ['Truyền dẫn & Thiết bị', 'Vật tư & Tài sản khác'],
-    sheetRouteMap: {},
+    sheetRouteMap: {
+      'mx-960': 'mx960',
+      'mx-2000': 'mx2000'
+    },
     blockRouteMap: {},
     sheetLabels: {
       'alcatel-1850-1830': 'Alcatel 1850/1830',
       'truyen-dan-khac': 'Truyền dẫn khác',
       'tai-san-co-dinh': 'Tài sản cố định',
-      'cong-cu-dung-cu': 'Công cụ dụng cụ'
+      'cong-cu-dung-cu': 'Công cụ dụng cụ',
+      'mx960': 'MX960',
+      'mx2000': 'MX2000'
     },
     colorMeaning: {},
     maxSearchResults: 400,
