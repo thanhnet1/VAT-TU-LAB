@@ -17,7 +17,20 @@
           label: 'Thiết bị IP',
           icon: '🖧',
           allowCreate: true,
-          children: []
+          children: [
+            {
+              id: 'mx2008',
+              label: 'MX2008',
+              icon: '📄',
+              matchKeywords: ['mx2008', 'mx-2008', 'mx 2008']
+            },
+            {
+              id: 'thiet-bi-ip-khac',
+              label: 'Thiết bị IP khác',
+              icon: '📄',
+              matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'asr9010', 'asr 9010', 'ne40e', 'router', 'switch']
+            }
+          ]
         },
         {
           id: 'thiet-bi-quang-wdm',
@@ -55,6 +68,13 @@
           icon: '📶',
           allowCreate: true,
           children: []
+        },
+        {
+          id: 'module-xsp-sfp',
+          label: 'Module / XSP / SFP các loại',
+          icon: '🔌',
+          allowCreate: true,
+          matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'transceiver', '光模块']
         }
       ]
     },
@@ -116,7 +136,8 @@
     groupNames: ['Truyền dẫn & Thiết bị', 'Vật tư & Tài sản khác'],
     sheetRouteMap: {
       'mx-960': 'mx960',
-      'mx-2000': 'mx2000'
+      'mx-2000': 'mx2000',
+      'mx-2008': 'mx2008'
     },
     blockRouteMap: {},
     sheetLabels: {
@@ -125,7 +146,10 @@
       'tai-san-co-dinh': 'Tài sản cố định',
       'cong-cu-dung-cu': 'Công cụ dụng cụ',
       'mx960': 'MX960',
-      'mx2000': 'MX2000'
+      'mx2000': 'MX2000',
+      'mx2008': 'MX2008',
+      'thiet-bi-ip-khac': 'Thiết bị IP khác',
+      'module-xsp-sfp': 'Module / XSP / SFP các loại'
     },
     colorMeaning: {},
     maxSearchResults: 400,
