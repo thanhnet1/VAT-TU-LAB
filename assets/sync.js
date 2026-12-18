@@ -9,6 +9,8 @@
   var SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   var DEFAULT_SOURCE = 'Không rõ nguồn';
   var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
+  var QUOTA_COOLDOWN_MS = 15 * 60 * 1000; // 15 phút khi chạm Quota exceeded
+  var MIN_POLL_GAP_MS = 30 * 1000;        // tối thiểu 30s giữa 2 lần poll
 
   var DEFAULT_FIREBASE_CONFIG = {
     apiKey: 'AIzaSyAzE8Eb7Jd2j2FTt6nVw3gJ57ENBV-soeA',
@@ -30,8 +32,9 @@
   var A = null, CS = null, ad = null;
   var S = {
     st: 'loading', user: null, M: null, since: null, inited: false, baseline: null,
-    subscribed: false, pushing: false, retry: 0, lastOk: 0, err: '',
-    pending: 0, conflicts: 0, ready: { rows: false, blocks: false, folders: false },
+    subscribed: false, pushing: false, polling: false, retry: 0, lastOk: 0, lastPollAt: 0,
+    quotaUntil: 0, err: '', pending: 0, conflicts: 0,
+    ready: { rows: false, blocks: false, folders: false },
     remoteSeen: 0, applyT: null, pushT: null, retryT: null, pollT: null, bootT: null,
     reconciling: false, loginShown: false
   };
@@ -58,6 +61,31 @@
         window.dispatchEvent(ev);
       } catch (_) {}
     }
+  }
+
+  function isQuotaError(e) {
+    var code = String((e && e.code) || '');
+    var msg = String((e && e.message) || e || '');
+    return code.indexOf('resource-exhausted') >= 0 || /quota exceeded|resource-exhausted/i.test(msg);
+  }
+
+  function isQuotaPaused() {
+    return Date.now() < (S.quotaUntil || 0);
+  }
+
+  function tripQuotaGuard(e) {
+    var cooldown = Number(CS && CS.quotaCooldownMs) || QUOTA_COOLDOWN_MS;
+    S.quotaUntil = Math.max(S.quotaUntil || 0, Date.now() + cooldown);
+    S.err = 'Hết hạn ngạch Firestore (Quota exceeded). Tạm dừng đồng bộ đến ' + new Date(S.quotaUntil).toLocaleTimeString('vi-VN') + '.';
+    clearTimeout(S.pushT);
+    clearTimeout(S.retryT);
+    stopSub();
+    setState('error');
+    if (A && typeof A.toast === 'function' && !tripQuotaGuard._toasted) {
+      tripQuotaGuard._toasted = true;
+      A.toast('⚠ Firestore hết quota: tạm dừng tự động đồng bộ 15 phút để tránh lặp lỗi.', 4500);
+    }
+    return e;
   }
 
   function normSrc(val, fallback) {
@@ -431,7 +459,7 @@
         syncing: ['🔄', 'Đang đồng bộ…', 'syncing'],
         ok: ['☁✓', 'Đã đồng bộ', 'ok'],
         offline: ['⚠', 'Chờ mạng', 'bad'],
-        error: ['⚠', 'Lỗi đồng bộ', 'bad'],
+        error: ['⚠', isQuotaPaused() ? 'Tạm dừng quota' : 'Lỗi đồng bộ', 'bad'],
         loading: ['🔄', 'Đang kết nối…', 'syncing']
       };
       var m = map[S.st] || map.loading;
@@ -443,12 +471,13 @@
     var p = $('#syncPanel');
     if (p) renderPanel();
     applyRoleUI();
-    emitEvent('sync:status', { state: S.st, user: S.user, lastOk: S.lastOk, err: S.err });
+    emitEvent('sync:status', { state: S.st, user: S.user, lastOk: S.lastOk, err: S.err, quotaPaused: isQuotaPaused() });
   }
 
   function schedule(delay) {
-    var debounce = delay == null ? (Number(CS && CS.debounceMs) || 250) : delay;
-    if (!A || !ad || !S.user) return;
+    var debounce = delay == null ? (Number(CS && CS.debounceMs) || 1200) : delay;
+    if (debounce < 800) debounce = 800;
+    if (!A || !ad || !S.user || isQuotaPaused()) return;
     if (!S.inited && S.ready.rows && S.ready.blocks && S.ready.folders) {
       S.inited = true;
       saveMeta();
@@ -462,7 +491,7 @@
 
   function push() {
     if (localStorage.getItem('lab_user_role') === 'guest') return Promise.resolve();
-    if (S.pushing || !ad || !S.user) return Promise.resolve();
+    if (S.pushing || !ad || !S.user || isQuotaPaused()) return Promise.resolve();
 
     var ops = computeOps();
     S.pending = ops.length;
@@ -494,6 +523,8 @@
     }, Promise.resolve()).then(function () {
       S.pushing = false;
       S.retry = 0;
+      S.quotaUntil = 0;
+      tripQuotaGuard._toasted = false;
       S.lastOk = Date.now();
       S.err = '';
       S.pending = 0;
@@ -507,28 +538,43 @@
       saveMeta();
       setState('ok');
       emitEvent('sync:updated', { direction: 'push', at: S.lastOk });
-      if (computeOps().length) schedule(300);
+      if (computeOps().length) schedule(1200);
     }).catch(function (e) {
       S.pushing = false;
-      S.err = ad.errText ? ad.errText(e) : String((e && e.message) || e);
       S.pending = ops.length;
+      if (isQuotaError(e)) {
+        tripQuotaGuard(e);
+        return;
+      }
+      S.err = ad.errText ? ad.errText(e) : String((e && e.message) || e);
       setState(navigator.onLine === false ? 'offline' : 'error');
       retryLater();
     });
   }
 
-  function pushNow() { return push(); }
-  function pullNow() {
-    if (ad && S.user && typeof ad.pollNow === 'function') {
-      ad.pollNow(onDocs);
-    }
+  function pushNow() {
+    S.quotaUntil = 0;
+    tripQuotaGuard._toasted = false;
+    return push();
   }
-  function active() { return !!(ad && S.user && S.subscribed); }
+
+  function pullNow(forceFull) {
+    if (!ad || !S.user || typeof ad.pollNow !== 'function') return;
+    if (!forceFull && isQuotaPaused()) return;
+    var now = Date.now();
+    if (!forceFull && S.polling) return;
+    if (!forceFull && (now - S.lastPollAt) < MIN_POLL_GAP_MS) return;
+    S.lastPollAt = now;
+    ad.pollNow(onDocs, !!forceFull);
+  }
+
+  function active() { return !!(ad && S.user && S.subscribed && !isQuotaPaused()); }
 
   function retryLater() {
+    if (isQuotaPaused()) return;
     clearTimeout(S.retryT);
     S.retry++;
-    var wait = Math.min(60000, 3000 * Math.pow(2, Math.min(S.retry, 4)));
+    var wait = Math.min(120000, 5000 * Math.pow(2, Math.min(S.retry, 4)));
     S.retryT = setTimeout(function () { push(); }, wait);
   }
 
@@ -732,6 +778,8 @@
     });
     if (maxDocUpd > maxUpd) S.since[col] = maxDocUpd;
     S.lastOk = Date.now();
+    S.quotaUntil = 0;
+    tripQuotaGuard._toasted = false;
     saveMeta();
 
     if (changed) {
@@ -764,8 +812,8 @@
     if (S.st === 'loading' && S.ready.rows && S.ready.blocks && S.ready.folders) {
       setState('ok');
     }
-    if (S.inited && !S.pushing && computeOps().length) {
-      schedule(400);
+    if (S.inited && !S.pushing && !isQuotaPaused() && computeOps().length) {
+      schedule(1200);
     }
   }
 
@@ -831,11 +879,12 @@
 
   function startPollLoop() {
     clearInterval(S.pollT);
-    var ms = Number(CS && CS.pollIntervalMs) || 10000;
-    if (ms < 4000) ms = 4000;
+    var ms = Number(CS && CS.pollIntervalMs) || 60000;
+    if (ms < 30000) ms = 30000;
     S.pollT = setInterval(function () {
-      if (!document.hidden && ad && S.user && S.subscribed && !S.pushing && typeof ad.pollNow === 'function') {
-        ad.pollNow(onDocs);
+      if (isQuotaPaused()) return;
+      if (!document.hidden && ad && S.user && S.subscribed && !S.pushing && !S.polling && typeof ad.pollNow === 'function') {
+        pullNow(false);
       }
     }, ms);
   }
@@ -846,7 +895,7 @@
   }
 
   function startSub() {
-    if (!ad || S.subscribed) return;
+    if (!ad || S.subscribed || isQuotaPaused()) return;
     S.subscribed = true;
     setState('loading');
     startPollLoop();
@@ -854,6 +903,10 @@
       S.since,
       onDocs,
       function (e) {
+        if (isQuotaError(e)) {
+          tripQuotaGuard(e);
+          return;
+        }
         S.err = ad.errText ? ad.errText(e) : String((e && e.message) || e);
         setState(navigator.onLine === false ? 'offline' : 'error');
         if (e && (e.code === 'permission-denied' || e.status === 401)) {
@@ -892,15 +945,15 @@
     }
     S.err = '';
     startSub();
-    if (ad && typeof ad.pollNow === 'function') {
-      ad.pollNow(onDocs);
+    if (!isQuotaPaused()) {
+      schedule(1200);
     }
-    schedule(300);
     if ($('#syncPanel')) renderPanel();
     applyRoleUI();
   }
 
   function fbErr(e) {
+    if (isQuotaError(e)) return 'Hết hạn ngạch Firestore (Quota exceeded) – tạm dừng tự động đồng bộ.';
     var c = (e && (e.code || e.message)) || '';
     if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c)) return 'Sai tên đăng nhập hoặc mật khẩu.';
     if (/too-many-requests/.test(c)) return 'Đăng nhập sai quá nhiều lần – hãy thử lại sau ít phút.';
@@ -1027,6 +1080,7 @@
       },
       subscribe: function (since, onDocsCb, onErr, onOk) {
         o.unsubscribe();
+        if (isQuotaPaused()) return;
         COLS.forEach(function (name) {
           var sinceMs = (since && since[name]) || 0;
           var q = buildColQuery(name, sinceMs, false);
@@ -1046,11 +1100,18 @@
           }, onErr));
         });
       },
-      pollNow: function (onDocsCb) {
+      pollNow: function (onDocsCb, forceFull) {
         var handler = typeof onDocsCb === 'function' ? onDocsCb : onDocs;
-        if (!db || typeof handler !== 'function') return;
+        if (!db || typeof handler !== 'function' || S.polling) return;
+        S.polling = true;
+        var pending = COLS.length;
+        var doneOne = function () {
+          pending--;
+          if (pending <= 0) S.polling = false;
+        };
         COLS.forEach(function (name) {
-          var q = buildColQuery(name, 0, true);
+          var sinceMs = (S.since && S.since[name]) || 0;
+          var q = buildColQuery(name, sinceMs, !!forceFull);
           FS.getDocs(q).then(function (snap) {
             var docs = [];
             snap.forEach(function (d) {
@@ -1059,7 +1120,11 @@
               docs.push({ id: d.id, data: data, upd: u });
             });
             handler(name, docs);
-          }).catch(function () { });
+            doneOne();
+          }).catch(function (e) {
+            doneOne();
+            if (isQuotaError(e)) tripQuotaGuard(e);
+          });
         });
       },
       unsubscribe: function () {
@@ -1069,6 +1134,9 @@
       commit: function (ops) {
         if (localStorage.getItem('lab_user_role') === 'guest') {
           return Promise.reject(new Error('Tài khoản khách không có quyền ghi dữ liệu.'));
+        }
+        if (isQuotaPaused()) {
+          return Promise.reject(new Error('Đang tạm dừng ghi do hết quota Firestore.'));
         }
         var batch = FS.writeBatch(db), by = deviceId();
         ops.forEach(function (op) {
@@ -1138,7 +1206,7 @@
         syncing: 'Đang đồng bộ…',
         ok: 'Đã đồng bộ',
         offline: 'Chờ có mạng',
-        error: 'Lỗi đồng bộ',
+        error: isQuotaPaused() ? 'Tạm dừng do hết quota' : 'Lỗi đồng bộ',
         login: 'Chưa đăng nhập'
       };
       var st = stMap[S.st] || S.st;
@@ -1172,7 +1240,9 @@
       else if (a === 'now') {
         S.err = '';
         S.retry = 0;
-        if (ad && ad.pollNow) ad.pollNow(onDocs);
+        S.quotaUntil = 0;
+        tripQuotaGuard._toasted = false;
+        pullNow(false);
         push();
       } else if (a === 'out') {
         if (confirm('Đăng xuất khỏi đồng bộ?')) ad.signOut();
@@ -1227,20 +1297,19 @@
       });
 
       window.addEventListener('online', function () {
-        if (ad && S.user) {
+        if (ad && S.user && !isQuotaPaused()) {
           S.err = '';
           S.retry = 0;
-          schedule(200);
-          if (ad.pollNow) ad.pollNow(onDocs);
+          schedule(1200);
+          pullNow(false);
         }
       });
       window.addEventListener('offline', function () {
         if (ad && S.user) setState('offline');
       });
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden && ad && S.user) {
-          schedule(200);
-          if (ad.pollNow) ad.pollNow(onDocs);
+        if (!document.hidden && ad && S.user && !isQuotaPaused()) {
+          pullNow(false);
         }
       });
 
@@ -1276,6 +1345,10 @@
       }, 12000);
 
       Promise.resolve(ad.init(onUser)).catch(function (e) {
+        if (isQuotaError(e)) {
+          tripQuotaGuard(e);
+          return;
+        }
         S.err = 'Không tải được thư viện đồng bộ: ' + ((e && e.message) || e) + ' (kiểm tra mạng / cấu hình).';
         setState('error');
       });
@@ -1291,8 +1364,9 @@
     schedule: schedule,
     push: push,
     pushNow: pushNow,
-    pull: pullNow,
-    syncNow: pullNow,
+    pull: function () { return pullNow(false); },
+    pullFull: function () { return pullNow(true); },
+    syncNow: function () { return pullNow(false); },
     active: active,
     open: openPanel
   };
