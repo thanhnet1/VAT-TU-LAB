@@ -2,7 +2,8 @@
    assets/app.js – VẬT TƯ – TÀI SẢN
    - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
-   - Mỗi thư mục "Tài sản cố định", "Công cụ dụng cụ", "MX960", "MX2000" chỉ xuất hiện duy nhất 1 lần
+   - Mỗi thư mục "Tài sản cố định", "Công cụ dụng cụ", "MX960", "MX2000", "MX2008",
+     "Thiết bị IP khác", "Module / XSP / SFP các loại" chỉ xuất hiện duy nhất 1 lần
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
@@ -14,7 +15,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.12.18-1';
+  const BUILD = '2026.11.23-2';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -35,7 +36,20 @@
           label: 'Thiết bị IP',
           icon: '🖧',
           allowCreate: true,
-          children: []
+          children: [
+            {
+              id: 'mx2008',
+              label: 'MX2008',
+              icon: '📄',
+              matchKeywords: ['mx2008', 'mx-2008', 'mx 2008']
+            },
+            {
+              id: 'thiet-bi-ip-khac',
+              label: 'Thiết bị IP khác',
+              icon: '📄',
+              matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'asr9010', 'asr 9010', 'ne40e', 'router', 'switch']
+            }
+          ]
         },
         {
           id: 'thiet-bi-quang-wdm',
@@ -73,6 +87,13 @@
           icon: '📶',
           allowCreate: true,
           children: []
+        },
+        {
+          id: 'module-xsp-sfp',
+          label: 'Module / XSP / SFP các loại',
+          icon: '🔌',
+          allowCreate: true,
+          matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'transceiver']
         }
       ]
     },
@@ -466,11 +487,12 @@
     if (node.id === 'cong-cu-dung-cu' || lblNorm === 'congcudungcu' || lblNorm === 'ccdc') {
       return 'canon:cong-cu-dung-cu';
     }
-    if (idNorm === 'mx960' || lblNorm === 'mx960') {
-      return 'canon:mx960';
-    }
-    if (idNorm === 'mx2000' || lblNorm === 'mx2000') {
-      return 'canon:mx2000';
+    if (idNorm === 'mx960' || lblNorm === 'mx960') return 'canon:mx960';
+    if (idNorm === 'mx2000' || lblNorm === 'mx2000') return 'canon:mx2000';
+    if (idNorm === 'mx2008' || lblNorm === 'mx2008') return 'canon:mx2008';
+    if (idNorm === 'thietbiipkhac' || lblNorm === 'thietbiipkhac') return 'canon:thiet-bi-ip-khac';
+    if (idNorm === 'modulexspsfp' || idNorm === 'modulexspsfpcaloat' || lblNorm.includes('modulexspsfp')) {
+      return 'canon:module-xsp-sfp';
     }
     return '';
   }
@@ -495,6 +517,9 @@
       if (canon === 'canon:cong-cu-dung-cu') copy.id = 'cong-cu-dung-cu';
       if (canon === 'canon:mx960') { copy.id = 'mx960'; copy.label = copy.label || 'MX960'; }
       if (canon === 'canon:mx2000') { copy.id = 'mx2000'; copy.label = copy.label || 'MX2000'; }
+      if (canon === 'canon:mx2008') { copy.id = 'mx2008'; copy.label = copy.label || 'MX2008'; }
+      if (canon === 'canon:thiet-bi-ip-khac') { copy.id = 'thiet-bi-ip-khac'; copy.label = copy.label || 'Thiết bị IP khác'; }
+      if (canon === 'canon:module-xsp-sfp') { copy.id = 'module-xsp-sfp'; copy.label = copy.label || 'Module / XSP / SFP các loại'; }
       out.push(copy);
     }
     return out;
@@ -510,8 +535,8 @@
     return acc;
   }
 
-  function ensureAssetSubfolders(nodes = []) {
-    const fixedChildren = [
+  function ensureRequiredSubfolders(nodes = []) {
+    const fixedAssetChildren = [
       {
         id: 'tai-san-co-dinh',
         label: 'Tài sản cố định',
@@ -526,33 +551,66 @@
       }
     ];
 
+    const fixedIpChildren = [
+      {
+        id: 'mx2008',
+        label: 'MX2008',
+        icon: '📄',
+        matchKeywords: ['mx2008', 'mx-2008', 'mx 2008']
+      },
+      {
+        id: 'thiet-bi-ip-khac',
+        label: 'Thiết bị IP khác',
+        icon: '📄',
+        matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'asr9010', 'asr 9010', 'ne40e', 'router', 'switch']
+      }
+    ];
+
+    const fixedModuleNode = {
+      id: 'module-xsp-sfp',
+      label: 'Module / XSP / SFP các loại',
+      icon: '🔌',
+      allowCreate: true,
+      matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'transceiver']
+    };
+
+    const mergeRequired = (existingChildren, requiredList) => {
+      const merged = [];
+      const usedIds = new Set();
+      const usedCanon = new Set();
+      for (const ch of existingChildren) {
+        const canon = canonicalFolderKey(ch);
+        if (ch && ch.id && usedIds.has(ch.id)) continue;
+        if (canon && usedCanon.has(canon)) continue;
+        if (ch && ch.id) usedIds.add(ch.id);
+        if (canon) usedCanon.add(canon);
+        merged.push(ch);
+      }
+      for (const req of requiredList) {
+        const canon = canonicalFolderKey(req);
+        if (!usedIds.has(req.id) && (!canon || !usedCanon.has(canon))) {
+          usedIds.add(req.id);
+          if (canon) usedCanon.add(canon);
+          merged.push(req);
+        }
+      }
+      return dedupeSiblingNodes(merged);
+    };
+
     return dedupeSiblingNodes(nodes).map(node => {
       if (!node || typeof node !== 'object') return node;
-      const nextChildren = Array.isArray(node.children) ? ensureAssetSubfolders(node.children) : [];
+      let nextChildren = Array.isArray(node.children) ? ensureRequiredSubfolders(node.children) : [];
       if (node.id === 'tai-san') {
-        const merged = [];
-        const usedIds = new Set();
-        const usedCanon = new Set();
-
-        for (const ch of nextChildren) {
-          const canon = canonicalFolderKey(ch);
-          if (ch && ch.id && usedIds.has(ch.id)) continue;
-          if (canon && usedCanon.has(canon)) continue;
-          if (ch && ch.id) usedIds.add(ch.id);
-          if (canon) usedCanon.add(canon);
-          merged.push(ch);
-        }
-
-        for (const req of fixedChildren) {
-          const canon = canonicalFolderKey(req);
-          if (!usedIds.has(req.id) && (!canon || !usedCanon.has(canon))) {
-            usedIds.add(req.id);
-            if (canon) usedCanon.add(canon);
-            merged.push(req);
-          }
-        }
-
-        return Object.assign({}, node, { allowCreate: true, children: dedupeSiblingNodes(merged) });
+        nextChildren = mergeRequired(nextChildren, fixedAssetChildren);
+        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
+      }
+      if (node.id === 'thiet-bi-ip') {
+        nextChildren = mergeRequired(nextChildren, fixedIpChildren);
+        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
+      }
+      if (node.id === 'truyen-dan-thiet-bi') {
+        nextChildren = mergeRequired(nextChildren, [fixedModuleNode]);
+        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
       }
       return Object.assign({}, node, { children: nextChildren });
     });
@@ -579,7 +637,7 @@
   }
 
   function insertTransferNextToAsset(nodes = []) {
-    const cleaned = ensureAssetSubfolders(stripTransferFolderDeep(nodes));
+    const cleaned = ensureRequiredSubfolders(stripTransferFolderDeep(nodes));
     const transferNode = buildSingleTransferRoot();
     const assetIdx = cleaned.findIndex(n => n && (n.id === 'tai-san' || fold(n.label).includes('tai san')));
     if (assetIdx >= 0) cleaned.splice(assetIdx + 1, 0, transferNode);
@@ -604,7 +662,6 @@
             if (!x || x.id === TRANSFER_FOLDER_ID) return false;
             if (deletedMap && deletedMap[x.id]) return false;
             const canon = canonicalFolderKey(x);
-            if (canon === 'canon:tai-san-co-dinh' || canon === 'canon:cong-cu-dung-cu') return false;
             if (canon && baseCanon.has(canon)) return false;
             if (canon && seenCustomCanon.has(canon)) return false;
             if (canon) seenCustomCanon.add(canon);
@@ -679,14 +736,15 @@
     const f = fold(raw);
     const compact = f.replace(/[^a-z0-9]/g, '');
     if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
-    if (compact === 'taisancodinh' || compact === 'tscd') {
-      if (nodeById.has('tai-san-co-dinh')) return 'tai-san-co-dinh';
-    }
-    if (compact === 'congcudungcu' || compact === 'ccdc') {
-      if (nodeById.has('cong-cu-dung-cu')) return 'cong-cu-dung-cu';
-    }
+    if (compact === 'taisancodinh' || compact === 'tscd') return nodeById.has('tai-san-co-dinh') ? 'tai-san-co-dinh' : null;
+    if (compact === 'congcudungcu' || compact === 'ccdc') return nodeById.has('cong-cu-dung-cu') ? 'cong-cu-dung-cu' : null;
     if (compact === 'mx960' && nodeById.has('mx960')) return 'mx960';
     if (compact === 'mx2000' && nodeById.has('mx2000')) return 'mx2000';
+    if (compact === 'mx2008' && nodeById.has('mx2008')) return 'mx2008';
+    if (compact === 'thietbiipkhac' && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
+    if ((compact.includes('modulexspsfp') || f.includes('module') || f.includes('sfp') || f.includes('xsp')) && nodeById.has('module-xsp-sfp')) {
+      return 'module-xsp-sfp';
+    }
     if (f === 'alcatel-1850-1830' || f === 'alcatel 1850/1830' || f === 'alcatel 1850 1830') {
       if (nodeById.has('alcatel-1850-1830')) return 'alcatel-1850-1830';
     }
@@ -713,12 +771,7 @@
       const expEntry = nodeById.get(explicitFolderId);
       if (expEntry && expEntry.node && (
         expEntry.node.isCustom ||
-        explicitFolderId === 'alcatel-1850-1830' ||
-        explicitFolderId === 'truyen-dan-khac' ||
-        explicitFolderId === 'tai-san-co-dinh' ||
-        explicitFolderId === 'cong-cu-dung-cu' ||
-        explicitFolderId === 'mx960' ||
-        explicitFolderId === 'mx2000'
+        ['alcatel-1850-1830', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'thiet-bi-ip-khac', 'module-xsp-sfp'].includes(explicitFolderId)
       )) {
         return explicitFolderId;
       }
@@ -728,12 +781,7 @@
       const fbEntry = nodeById.get(fallbackNodeId);
       if (fbEntry && fbEntry.node && (
         fbEntry.node.isCustom ||
-        fallbackNodeId === 'alcatel-1850-1830' ||
-        fallbackNodeId === 'truyen-dan-khac' ||
-        fallbackNodeId === 'tai-san-co-dinh' ||
-        fallbackNodeId === 'cong-cu-dung-cu' ||
-        fallbackNodeId === 'mx960' ||
-        fallbackNodeId === 'mx2000'
+        ['alcatel-1850-1830', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'thiet-bi-ip-khac', 'module-xsp-sfp'].includes(fallbackNodeId)
       )) {
         return fallbackNodeId;
       }
@@ -747,8 +795,11 @@
     if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (bt.includes('tai san co dinh') || bt === 'tscd') return 'tai-san-co-dinh';
     if (bt.includes('cong cu dung cu') || bt === 'ccdc') return 'cong-cu-dung-cu';
+    if ((bt.includes('mx2008') || bt.includes('mx-2008')) && nodeById.has('mx2008')) return 'mx2008';
     if ((bt.includes('mx960') || bt.includes('mx-960')) && nodeById.has('mx960')) return 'mx960';
     if ((bt.includes('mx2000') || bt.includes('mx-2000')) && nodeById.has('mx2000')) return 'mx2000';
+    if ((bt.includes('thiet bi ip khac') || bt === 'ip khac') && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
+    if ((bt.includes('module') || bt.includes('xsp') || bt.includes('sfp')) && nodeById.has('module-xsp-sfp')) return 'module-xsp-sfp';
     if (bt.includes('alcatel') || bt.includes('1850') || bt.includes('1830') || bt.includes('1660') || bt.includes('1662')) {
       const hitAlcatel = flatNodes.find(e => e.node.id === 'alcatel-1850-1830' || fold(e.node.label).includes('alcatel'));
       if (hitAlcatel) return hitAlcatel.node.id;
@@ -775,6 +826,8 @@
 
     if (blob.includes('tai san co dinh') || blob.includes('tscd')) return 'tai-san-co-dinh';
     if (blob.includes('cong cu dung cu') || blob.includes('ccdc')) return 'cong-cu-dung-cu';
+    if (blob.includes('sfp') || blob.includes('xsp') || blob.includes('qsfp') || blob.includes('xfp')) return 'module-xsp-sfp';
+    if (blob.includes('mx2008') || blob.includes('mx-2008')) return 'mx2008';
     if (blob.includes('xtc-10') || blob.includes('xtc10')) return 'xtc10';
     if (blob.includes('mtc-9') || blob.includes('mtc9')) return 'mtc9';
     if (blob.includes('otc-') || blob.includes('otc9')) return 'otc9';
@@ -796,8 +849,8 @@
     }
     if (blob.includes('vsat') || blob.includes('skyedge') || blob.includes('lnb') || blob.includes('buc') || blob.includes('soundwin')) return 'thiet-bi-vsat';
     if (blob.includes('radio') || blob.includes('rrus') || blob.includes('baseband') || blob.includes('vo tuyen')) return 'thiet-bi-vo-tuyen';
-    if (blob.includes('asr9010') || blob.includes('asr 9010') || blob.includes('mx2008') || blob.includes('mx2000') || blob.includes('mx960') || blob.includes('ne40e') || blob.includes('a9k-') || blob.includes('a99-') || blob.includes('router') || blob.includes('switch')) {
-      return 'thiet-bi-ip';
+    if (blob.includes('asr9010') || blob.includes('asr 9010') || blob.includes('mx2000') || blob.includes('mx960') || blob.includes('ne40e') || blob.includes('a9k-') || blob.includes('a99-') || blob.includes('router') || blob.includes('switch')) {
+      return 'thiet-bi-ip-khac';
     }
     if (blob.includes('ko ro nguon') || blob.includes('khong ro nguon')) return 'vat-tu-khong-ro-nguon-goc';
 
@@ -1547,30 +1600,25 @@
     const foldedName = fold(cleanName);
     const compactName = foldedName.replace(/[^a-z0-9]/g, '');
 
-    if (compactName === 'taisancodinh' || compactName === 'tscd') {
-      openNodeInSheet('tai-san-co-dinh');
-      toast('Thư mục "Tài sản cố định" đã có sẵn');
-      return;
-    }
-    if (compactName === 'congcudungcu' || compactName === 'ccdc') {
-      openNodeInSheet('cong-cu-dung-cu');
-      toast('Thư mục "Công cụ dụng cụ" đã có sẵn');
-      return;
-    }
-    if (compactName === 'mx960') {
-      const existingMx960 = findExistingNodeByCanon('canon:mx960');
-      if (existingMx960) {
-        openNodeInSheet(existingMx960);
-        toast('Thư mục "MX960" đã có sẵn');
-        return;
-      }
-    }
-    if (compactName === 'mx2000') {
-      const existingMx2000 = findExistingNodeByCanon('canon:mx2000');
-      if (existingMx2000) {
-        openNodeInSheet(existingMx2000);
-        toast('Thư mục "MX2000" đã có sẵn');
-        return;
+    const canonChecks = [
+      ['taisancodinh', 'canon:tai-san-co-dinh', 'Tài sản cố định'],
+      ['tscd', 'canon:tai-san-co-dinh', 'Tài sản cố định'],
+      ['congcudungcu', 'canon:cong-cu-dung-cu', 'Công cụ dụng cụ'],
+      ['ccdc', 'canon:cong-cu-dung-cu', 'Công cụ dụng cụ'],
+      ['mx960', 'canon:mx960', 'MX960'],
+      ['mx2000', 'canon:mx2000', 'MX2000'],
+      ['mx2008', 'canon:mx2008', 'MX2008'],
+      ['thietbiipkhac', 'canon:thiet-bi-ip-khac', 'Thiết bị IP khác'],
+      ['modulexspsfp', 'canon:module-xsp-sfp', 'Module / XSP / SFP các loại']
+    ];
+    for (const [key, canon, lbl] of canonChecks) {
+      if (compactName === key || compactName.includes(key)) {
+        const existingId = findExistingNodeByCanon(canon);
+        if (existingId) {
+          openNodeInSheet(existingId);
+          toast(`Thư mục "${lbl}" đã có sẵn`);
+          return;
+        }
       }
     }
 
@@ -1581,7 +1629,7 @@
       return;
     }
 
-    const newId = (compactName === 'mx960' || compactName === 'mx2000') ? compactName : ('folder-' + uid());
+    const newId = 'folder-' + uid();
     delete deletedFolders[newId];
     if (!Array.isArray(customFoldersByParent[resolvedParentId])) customFoldersByParent[resolvedParentId] = [];
     customFoldersByParent[resolvedParentId].push({
