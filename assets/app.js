@@ -2,7 +2,7 @@
    assets/app.js – VẬT TƯ – TÀI SẢN
    - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
-   - Mỗi thư mục "Tài sản cố định" và "Công cụ dụng cụ" chỉ xuất hiện duy nhất 1 lần
+   - Mỗi thư mục "Tài sản cố định", "Công cụ dụng cụ", "MX960", "MX2000" chỉ xuất hiện duy nhất 1 lần
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
@@ -14,7 +14,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.12.16-7';
+  const BUILD = '2026.12.18-1';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -78,7 +78,7 @@
     },
     {
       id: 'vat-tu-do-luong',
-      label: 'Vật tư Đo kiểm',
+      label: 'Vật tư Đo lường',
       icon: '📏',
       allowCreate: true,
       defaultGroup: 1,
@@ -363,12 +363,7 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + (uidN++).toString(36);
 
   function extractExplicitSource(r, v) {
-    const candidates = [
-      r && r.src,
-      r && r.nguon,
-      r && r.source,
-      v && v[0]
-    ];
+    const candidates = [r && r.src, r && r.nguon, r && r.source, v && v[0]];
     for (const c of candidates) {
       if (c !== undefined && c !== null && String(c).trim() !== '') {
         const raw = String(c).trim();
@@ -380,15 +375,9 @@
   }
 
   function extractExplicitStatus(r, v) {
-    const candidates = [
-      r && r.status,
-      r && r.trangThai,
-      v && v[7]
-    ];
+    const candidates = [r && r.status, r && r.trangThai, v && v[7]];
     for (const c of candidates) {
-      if (c !== undefined && c !== null && String(c).trim() !== '') {
-        return normalizeStatus(c);
-      }
+      if (c !== undefined && c !== null && String(c).trim() !== '') return normalizeStatus(c);
     }
     return '';
   }
@@ -469,11 +458,19 @@
 
   function canonicalFolderKey(node) {
     if (!node || typeof node !== 'object') return '';
-    if (node.id === 'tai-san-co-dinh' || fold(node.label) === 'tai san co dinh' || fold(node.label) === 'tscd') {
+    const idNorm = fold(node.id).replace(/[^a-z0-9]/g, '');
+    const lblNorm = fold(node.label).replace(/[^a-z0-9]/g, '');
+    if (node.id === 'tai-san-co-dinh' || lblNorm === 'taisancodinh' || lblNorm === 'tscd') {
       return 'canon:tai-san-co-dinh';
     }
-    if (node.id === 'cong-cu-dung-cu' || fold(node.label) === 'cong cu dung cu' || fold(node.label) === 'ccdc') {
+    if (node.id === 'cong-cu-dung-cu' || lblNorm === 'congcudungcu' || lblNorm === 'ccdc') {
       return 'canon:cong-cu-dung-cu';
+    }
+    if (idNorm === 'mx960' || lblNorm === 'mx960') {
+      return 'canon:mx960';
+    }
+    if (idNorm === 'mx2000' || lblNorm === 'mx2000') {
+      return 'canon:mx2000';
     }
     return '';
   }
@@ -496,9 +493,21 @@
       });
       if (canon === 'canon:tai-san-co-dinh') copy.id = 'tai-san-co-dinh';
       if (canon === 'canon:cong-cu-dung-cu') copy.id = 'cong-cu-dung-cu';
+      if (canon === 'canon:mx960') { copy.id = 'mx960'; copy.label = copy.label || 'MX960'; }
+      if (canon === 'canon:mx2000') { copy.id = 'mx2000'; copy.label = copy.label || 'MX2000'; }
       out.push(copy);
     }
     return out;
+  }
+
+  function collectTreeCanonKeys(nodes = [], acc = new Set()) {
+    for (const n of (Array.isArray(nodes) ? nodes : [])) {
+      if (!n) continue;
+      const c = canonicalFolderKey(n);
+      if (c) acc.add(c);
+      if (Array.isArray(n.children)) collectTreeCanonKeys(n.children, acc);
+    }
+    return acc;
   }
 
   function ensureAssetSubfolders(nodes = []) {
@@ -543,10 +552,7 @@
           }
         }
 
-        return Object.assign({}, node, {
-          allowCreate: true,
-          children: dedupeSiblingNodes(merged)
-        });
+        return Object.assign({}, node, { allowCreate: true, children: dedupeSiblingNodes(merged) });
       }
       return Object.assign({}, node, { children: nextChildren });
     });
@@ -584,6 +590,9 @@
   CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
 
   function cloneTreeWithCustomFolders(nodes = [], customMap = {}, deletedMap = {}) {
+    const baseCanon = collectTreeCanonKeys(nodes);
+    const seenCustomCanon = new Set();
+
     const mapped = (Array.isArray(nodes) ? nodes : []).map(node => {
       if (node.id === TRANSFER_FOLDER_ID) return buildSingleTransferRoot();
       const children = Array.isArray(node.children)
@@ -596,6 +605,9 @@
             if (deletedMap && deletedMap[x.id]) return false;
             const canon = canonicalFolderKey(x);
             if (canon === 'canon:tai-san-co-dinh' || canon === 'canon:cong-cu-dung-cu') return false;
+            if (canon && baseCanon.has(canon)) return false;
+            if (canon && seenCustomCanon.has(canon)) return false;
+            if (canon) seenCustomCanon.add(canon);
             return true;
           })
         : [];
@@ -665,13 +677,16 @@
     if (nodeById.has(raw)) return raw;
     if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
     const f = fold(raw);
+    const compact = f.replace(/[^a-z0-9]/g, '');
     if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
-    if (f === 'tai-san-co-dinh' || f === 'tai san co dinh' || f === 'tscd') {
+    if (compact === 'taisancodinh' || compact === 'tscd') {
       if (nodeById.has('tai-san-co-dinh')) return 'tai-san-co-dinh';
     }
-    if (f === 'cong-cu-dung-cu' || f === 'cong cu dung cu' || f === 'ccdc') {
+    if (compact === 'congcudungcu' || compact === 'ccdc') {
       if (nodeById.has('cong-cu-dung-cu')) return 'cong-cu-dung-cu';
     }
+    if (compact === 'mx960' && nodeById.has('mx960')) return 'mx960';
+    if (compact === 'mx2000' && nodeById.has('mx2000')) return 'mx2000';
     if (f === 'alcatel-1850-1830' || f === 'alcatel 1850/1830' || f === 'alcatel 1850 1830') {
       if (nodeById.has('alcatel-1850-1830')) return 'alcatel-1850-1830';
     }
@@ -701,7 +716,9 @@
         explicitFolderId === 'alcatel-1850-1830' ||
         explicitFolderId === 'truyen-dan-khac' ||
         explicitFolderId === 'tai-san-co-dinh' ||
-        explicitFolderId === 'cong-cu-dung-cu'
+        explicitFolderId === 'cong-cu-dung-cu' ||
+        explicitFolderId === 'mx960' ||
+        explicitFolderId === 'mx2000'
       )) {
         return explicitFolderId;
       }
@@ -714,7 +731,9 @@
         fallbackNodeId === 'alcatel-1850-1830' ||
         fallbackNodeId === 'truyen-dan-khac' ||
         fallbackNodeId === 'tai-san-co-dinh' ||
-        fallbackNodeId === 'cong-cu-dung-cu'
+        fallbackNodeId === 'cong-cu-dung-cu' ||
+        fallbackNodeId === 'mx960' ||
+        fallbackNodeId === 'mx2000'
       )) {
         return fallbackNodeId;
       }
@@ -728,6 +747,8 @@
     if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
     if (bt.includes('tai san co dinh') || bt === 'tscd') return 'tai-san-co-dinh';
     if (bt.includes('cong cu dung cu') || bt === 'ccdc') return 'cong-cu-dung-cu';
+    if ((bt.includes('mx960') || bt.includes('mx-960')) && nodeById.has('mx960')) return 'mx960';
+    if ((bt.includes('mx2000') || bt.includes('mx-2000')) && nodeById.has('mx2000')) return 'mx2000';
     if (bt.includes('alcatel') || bt.includes('1850') || bt.includes('1830') || bt.includes('1660') || bt.includes('1662')) {
       const hitAlcatel = flatNodes.find(e => e.node.id === 'alcatel-1850-1830' || fold(e.node.label).includes('alcatel'));
       if (hitAlcatel) return hitAlcatel.node.id;
@@ -890,17 +911,18 @@
 
     if (preserveMap && typeof preserveMap === 'object') {
       for (const [folderId, arr] of Object.entries(preserveMap)) {
-        if (!nodeById.has(folderId) || !Array.isArray(arr) || !arr.length) continue;
-        if (!Array.isArray(store[folderId])) store[folderId] = [];
+        const resolvedId = nodeById.has(folderId) ? folderId : resolveTargetNodeId(folderId);
+        if (!resolvedId || !Array.isArray(arr) || !arr.length) continue;
+        if (!Array.isArray(store[resolvedId])) store[resolvedId] = [];
         for (const r of arr) {
-          const norm = normalizeRow(r, store[folderId].length, CFG.defaultSource, STANDARD_COLS, folderId);
+          const norm = normalizeRow(r, store[resolvedId].length, CFG.defaultSource, STANDARD_COLS, resolvedId);
           if (!seenGlobal.has(norm.i)) {
             seenGlobal.add(norm.i);
-            norm.folderId = folderId;
+            norm.folderId = resolvedId;
             norm._manualMoved = true;
-            norm.r = store[folderId].length + 1;
+            norm.r = store[resolvedId].length + 1;
             norm.v[1] = String(norm.r);
-            store[folderId].push(norm);
+            store[resolvedId].push(norm);
           }
         }
       }
@@ -1392,11 +1414,12 @@
   }
 
   function openNodeInSheet(nodeId) {
-    if (!nodeId || !nodeById.has(nodeId)) return;
-    V.activeId = nodeId;
+    const resolved = resolveTargetNodeId(nodeId) || nodeId;
+    if (!resolved || !nodeById.has(resolved)) return;
+    V.activeId = resolved;
     V.folderQuery = '';
-    expandAncestorsOf(nodeId);
-    V.route = { page: 'sheet', id: nodeId };
+    expandAncestorsOf(resolved);
+    V.route = { page: 'sheet', id: resolved };
     render();
   }
 
@@ -1505,6 +1528,13 @@
     });
   }
 
+  function findExistingNodeByCanon(canonKey) {
+    for (const entry of flatNodes) {
+      if (canonicalFolderKey(entry.node) === canonKey) return entry.node.id;
+    }
+    return null;
+  }
+
   function createFolderUnder(parentId) {
     const candidateEntry = nodeById.get(parentId);
     const parentEntry = (candidateEntry && candidateEntry.node.id !== TRANSFER_FOLDER_ID)
@@ -1515,18 +1545,43 @@
     if (!rawName || !rawName.trim()) return;
     const cleanName = rawName.trim();
     const foldedName = fold(cleanName);
-    if (foldedName === 'tai san co dinh' || foldedName === 'tscd') {
+    const compactName = foldedName.replace(/[^a-z0-9]/g, '');
+
+    if (compactName === 'taisancodinh' || compactName === 'tscd') {
       openNodeInSheet('tai-san-co-dinh');
       toast('Thư mục "Tài sản cố định" đã có sẵn');
       return;
     }
-    if (foldedName === 'cong cu dung cu' || foldedName === 'ccdc') {
+    if (compactName === 'congcudungcu' || compactName === 'ccdc') {
       openNodeInSheet('cong-cu-dung-cu');
       toast('Thư mục "Công cụ dụng cụ" đã có sẵn');
       return;
     }
+    if (compactName === 'mx960') {
+      const existingMx960 = findExistingNodeByCanon('canon:mx960');
+      if (existingMx960) {
+        openNodeInSheet(existingMx960);
+        toast('Thư mục "MX960" đã có sẵn');
+        return;
+      }
+    }
+    if (compactName === 'mx2000') {
+      const existingMx2000 = findExistingNodeByCanon('canon:mx2000');
+      if (existingMx2000) {
+        openNodeInSheet(existingMx2000);
+        toast('Thư mục "MX2000" đã có sẵn');
+        return;
+      }
+    }
 
-    const newId = 'folder-' + uid();
+    const existingSameLabel = flatNodes.find(e => fold(e.node.label) === foldedName);
+    if (existingSameLabel) {
+      openNodeInSheet(existingSameLabel.node.id);
+      toast(`Thư mục "${existingSameLabel.node.label}" đã có sẵn`);
+      return;
+    }
+
+    const newId = (compactName === 'mx960' || compactName === 'mx2000') ? compactName : ('folder-' + uid());
     delete deletedFolders[newId];
     if (!Array.isArray(customFoldersByParent[resolvedParentId])) customFoldersByParent[resolvedParentId] = [];
     customFoldersByParent[resolvedParentId].push({
@@ -1604,11 +1659,14 @@
 
   function parseHash() {
     const m = location.hash.match(/^#\/s\/([\w-]+)/);
-    if (m && nodeById.has(m[1])) {
-      V.route = { page: 'sheet', id: m[1] };
-      V.activeId = m[1];
-      expandAncestorsOf(m[1]);
-      return;
+    if (m) {
+      const resolved = resolveTargetNodeId(m[1]);
+      if (resolved && nodeById.has(resolved)) {
+        V.route = { page: 'sheet', id: resolved };
+        V.activeId = resolved;
+        expandAncestorsOf(resolved);
+        return;
+      }
     }
     V.route = { page: 'overview', id: null };
   }
