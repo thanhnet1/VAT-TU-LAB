@@ -4,7 +4,7 @@
    - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
    - Mỗi thư mục "Tài sản cố định", "Công cụ dụng cụ", "MX960", "MX2000", "MX2008",
      "Thiết bị IP khác", "Module / XSP / SFP các loại" chỉ xuất hiện duy nhất 1 lần
-   - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync)
+   - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync) + hợp nhất rows theo ut
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
@@ -473,6 +473,7 @@
       src,
       status: trangThai,
       trangThai,
+      ut: Number(r.ut || r.ct || 0),
       v: finalVec
     });
   }
@@ -537,35 +538,13 @@
 
   function ensureRequiredSubfolders(nodes = []) {
     const fixedAssetChildren = [
-      {
-        id: 'tai-san-co-dinh',
-        label: 'Tài sản cố định',
-        icon: '📄',
-        matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd', 'ts cố định', 'ts co dinh']
-      },
-      {
-        id: 'cong-cu-dung-cu',
-        label: 'Công cụ dụng cụ',
-        icon: '📄',
-        matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc', 'công cụ', 'dụng cụ']
-      }
+      { id: 'tai-san-co-dinh', label: 'Tài sản cố định', icon: '📄', matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd'] },
+      { id: 'cong-cu-dung-cu', label: 'Công cụ dụng cụ', icon: '📄', matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc'] }
     ];
-
     const fixedIpChildren = [
-      {
-        id: 'mx2008',
-        label: 'MX2008',
-        icon: '📄',
-        matchKeywords: ['mx2008', 'mx-2008', 'mx 2008']
-      },
-      {
-        id: 'thiet-bi-ip-khac',
-        label: 'Thiết bị IP khác',
-        icon: '📄',
-        matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'asr9010', 'asr 9010', 'ne40e', 'router', 'switch']
-      }
+      { id: 'mx2008', label: 'MX2008', icon: '📄', matchKeywords: ['mx2008', 'mx-2008', 'mx 2008'] },
+      { id: 'thiet-bi-ip-khac', label: 'Thiết bị IP khác', icon: '📄', matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'asr9010', 'ne40e'] }
     ];
-
     const fixedModuleNode = {
       id: 'module-xsp-sfp',
       label: 'Module / XSP / SFP các loại',
@@ -600,18 +579,9 @@
     return dedupeSiblingNodes(nodes).map(node => {
       if (!node || typeof node !== 'object') return node;
       let nextChildren = Array.isArray(node.children) ? ensureRequiredSubfolders(node.children) : [];
-      if (node.id === 'tai-san') {
-        nextChildren = mergeRequired(nextChildren, fixedAssetChildren);
-        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
-      }
-      if (node.id === 'thiet-bi-ip') {
-        nextChildren = mergeRequired(nextChildren, fixedIpChildren);
-        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
-      }
-      if (node.id === 'truyen-dan-thiet-bi') {
-        nextChildren = mergeRequired(nextChildren, [fixedModuleNode]);
-        return Object.assign({}, node, { allowCreate: true, children: nextChildren });
-      }
+      if (node.id === 'tai-san') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, fixedAssetChildren) });
+      if (node.id === 'thiet-bi-ip') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, fixedIpChildren) });
+      if (node.id === 'truyen-dan-thiet-bi') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, [fixedModuleNode]) });
       return Object.assign({}, node, { children: nextChildren });
     });
   }
@@ -710,6 +680,32 @@
 
   rebuildTreeIndex();
 
+  function ensureCustomFoldersFromSheets(sheets) {
+    if (!Array.isArray(sheets)) return;
+    let changed = false;
+    for (const sh of sheets) {
+      if (!sh || !sh.id || sh.id === TRANSFER_FOLDER_ID || deletedFolders[sh.id]) continue;
+      const resolved = resolveTargetNodeId(sh.id) || resolveTargetNodeId(sh.name);
+      if (resolved && nodeById.has(resolved)) continue;
+      const hasRows = Array.isArray(sh.blocks) && sh.blocks.some(b => Array.isArray(b.rows) && b.rows.length > 0);
+      if (!hasRows) continue;
+      const parentId = (sh.categoryId && nodeById.has(sh.categoryId)) ? sh.categoryId : 'thiet-bi-quang-wdm';
+      if (!Array.isArray(customFoldersByParent[parentId])) customFoldersByParent[parentId] = [];
+      if (!customFoldersByParent[parentId].some(x => x && x.id === sh.id)) {
+        customFoldersByParent[parentId].push({
+          id: sh.id,
+          label: sh.name || sh.id,
+          icon: '📄',
+          isCustom: true,
+          isDynamicGroup: true,
+          allowCreate: true
+        });
+        changed = true;
+      }
+    }
+    if (changed) rebuildTreeIndex();
+  }
+
   function isDeletableFolder(nodeId) {
     if (!nodeId || nodeId === TRANSFER_FOLDER_ID || nodeId === 'tai-san-co-dinh' || nodeId === 'cong-cu-dung-cu') {
       return false;
@@ -741,7 +737,7 @@
     if (compact === 'mx960' && nodeById.has('mx960')) return 'mx960';
     if (compact === 'mx2000' && nodeById.has('mx2000')) return 'mx2000';
     if (compact === 'mx2008' && nodeById.has('mx2008')) return 'mx2008';
-    if (compact === 'thietbiipkhac' && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
+    if ((compact === 'thietbiipkhac' || f.includes('thiet bi ip khac')) && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
     if ((compact.includes('modulexspsfp') || f.includes('module') || f.includes('sfp') || f.includes('xsp')) && nodeById.has('module-xsp-sfp')) {
       return 'module-xsp-sfp';
     }
@@ -765,7 +761,9 @@
   }
 
   function classifyRowTarget(sheetId, blockTitle, rowNorm, fallbackNodeId) {
-    const explicitFolderId = rowNorm && rowNorm.folderId ? String(rowNorm.folderId).trim() : '';
+    const rawExplicit = rowNorm && rowNorm.folderId ? String(rowNorm.folderId).trim() : '';
+    const explicitFolderId = resolveTargetNodeId(rawExplicit) || rawExplicit;
+
     if (explicitFolderId && nodeById.has(explicitFolderId)) {
       if (rowNorm._manualMoved) return explicitFolderId;
       const expEntry = nodeById.get(explicitFolderId);
@@ -787,7 +785,8 @@
       }
     }
 
-    if (sheetId === TRANSFER_FOLDER_ID) return TRANSFER_FOLDER_ID;
+    const resolvedSheetId = resolveTargetNodeId(sheetId) || sheetId;
+    if (resolvedSheetId === TRANSFER_FOLDER_ID) return TRANSFER_FOLDER_ID;
     const bt = fold(blockTitle);
     const v = rowNorm.v || [];
     const blob = fold(`${blockTitle} ${v[2] || ''} ${v[3] || ''} ${v[4] || ''} ${v[5] || ''} ${v[6] || ''} ${v[7] || ''}`);
@@ -800,65 +799,12 @@
     if ((bt.includes('mx2000') || bt.includes('mx-2000')) && nodeById.has('mx2000')) return 'mx2000';
     if ((bt.includes('thiet bi ip khac') || bt === 'ip khac') && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
     if ((bt.includes('module') || bt.includes('xsp') || bt.includes('sfp')) && nodeById.has('module-xsp-sfp')) return 'module-xsp-sfp';
-    if (bt.includes('alcatel') || bt.includes('1850') || bt.includes('1830') || bt.includes('1660') || bt.includes('1662')) {
-      const hitAlcatel = flatNodes.find(e => e.node.id === 'alcatel-1850-1830' || fold(e.node.label).includes('alcatel'));
-      if (hitAlcatel) return hitAlcatel.node.id;
-    }
-    if (bt.includes('truyen dan khac')) {
-      const hitOther = flatNodes.find(e => e.node.id === 'truyen-dan-khac' || fold(e.node.label).includes('truyen dan khac'));
-      if (hitOther) return hitOther.node.id;
-    }
-    if (bt === 'xtc10') return 'xtc10';
-    if (bt === 'mtc9') return 'mtc9';
-    if (bt === 'otc9') return 'otc9';
-    if (bt.includes('5430') || bt.includes('6500t')) return 'ciena-5430';
-    if (bt.includes('ome')) return 'ciena-ome';
-    if (bt === 'bb' || bt.includes('ciena bb')) return 'ciena-bb';
-    if (bt.includes('nokia')) return 'nokia-bb';
-    if (bt.includes('hw6800') || bt.includes('hw 6800')) return 'hw-6800';
-    if (bt.includes('hw8800') || bt.includes('hw 8800')) return 'hw-8800';
-    if (bt.includes('hw7500') || bt.includes('hw 7500')) return 'hw-7500';
-    if (bt.includes('hw3500') || bt.includes('hw 3500')) return 'hw-3500';
-    if (bt.includes('hw3900') || bt.includes('hw 3900')) return 'hw-3900';
-    if (bt.includes('mhl3000') || bt.includes('oms3255') || bt.includes('ericson') || bt.includes('ericsson') || bt.includes('ribbon')) return 'ribbon-ericson';
-    if (bt.includes('vt do kiem')) return 'vat-tu-do-luong';
-    if (bt.includes('khong ro')) return 'vat-tu-khong-ro-nguon-goc';
-
-    if (blob.includes('tai san co dinh') || blob.includes('tscd')) return 'tai-san-co-dinh';
-    if (blob.includes('cong cu dung cu') || blob.includes('ccdc')) return 'cong-cu-dung-cu';
-    if (blob.includes('sfp') || blob.includes('xsp') || blob.includes('qsfp') || blob.includes('xfp')) return 'module-xsp-sfp';
-    if (blob.includes('mx2008') || blob.includes('mx-2008')) return 'mx2008';
-    if (blob.includes('xtc-10') || blob.includes('xtc10')) return 'xtc10';
-    if (blob.includes('mtc-9') || blob.includes('mtc9')) return 'mtc9';
-    if (blob.includes('otc-') || blob.includes('otc9')) return 'otc9';
-    if (blob.includes('5430') || blob.includes('6500')) return 'ciena-5430';
-    if (blob.includes('ome')) return 'ciena-ome';
-    if (blob.includes('nokia') || blob.includes('bb1') || blob.includes('3kc')) return 'nokia-bb';
-    if (blob.includes('6800') || blob.includes('pss16') || blob.includes('pss-16') || blob.includes('pss_64') || blob.includes('pss-64')) {
-      return blob.includes('8800') ? 'hw-8800' : 'hw-6800';
-    }
-    if (blob.includes('8800') || blob.includes('osn8800')) return 'hw-8800';
-    if (blob.includes('7500')) return 'hw-7500';
-    if (blob.includes('3500')) return 'hw-3500';
-    if (blob.includes('3900')) return 'hw-3900';
-    if (blob.includes('ericson') || blob.includes('ericsson') || blob.includes('ribbon') || blob.includes('3255') || blob.includes('mhl3000')) {
-      return 'ribbon-ericson';
-    }
-    if (blob.includes('alcatel') || blob.includes('1850') || blob.includes('1830')) {
-      return nodeById.has('alcatel-1850-1830') ? 'alcatel-1850-1830' : 'vat-tu-khong-ro-nguon-goc';
-    }
-    if (blob.includes('vsat') || blob.includes('skyedge') || blob.includes('lnb') || blob.includes('buc') || blob.includes('soundwin')) return 'thiet-bi-vsat';
-    if (blob.includes('radio') || blob.includes('rrus') || blob.includes('baseband') || blob.includes('vo tuyen')) return 'thiet-bi-vo-tuyen';
-    if (blob.includes('asr9010') || blob.includes('asr 9010') || blob.includes('mx2000') || blob.includes('mx960') || blob.includes('ne40e') || blob.includes('a9k-') || blob.includes('a99-') || blob.includes('router') || blob.includes('switch')) {
-      return 'thiet-bi-ip-khac';
-    }
-    if (blob.includes('ko ro nguon') || blob.includes('khong ro nguon')) return 'vat-tu-khong-ro-nguon-goc';
 
     if (fallbackNodeId && nodeById.has(fallbackNodeId)) return fallbackNodeId;
     if (explicitFolderId && nodeById.has(explicitFolderId)) return explicitFolderId;
-    if (sheetId === 'trang-tinh14') return 'vat-tu-sua-chua';
-    if (sheetId === 'vt-do-kiem') return 'vat-tu-do-luong';
-    if (sheetId === 'khong-ro-ng' || sheetId === 'hang-ton-kho' || sheetId === 'ton-kho-xvt-26-10-2026') return 'vat-tu-khong-ro-nguon-goc';
+    if (resolvedSheetId && nodeById.has(resolvedSheetId)) return resolvedSheetId;
+    if (blob.includes('sfp') || blob.includes('xsp') || blob.includes('qsfp') || blob.includes('xfp')) return 'module-xsp-sfp';
+    if (blob.includes('mx2008') || blob.includes('mx-2008')) return 'mx2008';
     if (rowNorm.src === 'Tài sản') return 'tai-san';
     return 'vat-tu-khong-ro-nguon-goc';
   }
@@ -871,7 +817,7 @@
       if (seenSet.has(key)) return;
       seenSet.add(key);
       norm.i = key;
-      norm.folderId = norm.folderId || sheetId || '';
+      norm.folderId = resolveTargetNodeId(norm.folderId) || norm.folderId || sheetId || '';
       norm.r = out.length + 1;
       norm.v[1] = String(out.length + 1);
       out.push(norm);
@@ -893,47 +839,45 @@
     });
   }
 
-  function mergeRowWithLocalOverrides(norm, localRowById) {
-    if (!norm || !norm.i || !localRowById || !localRowById.has(norm.i)) return norm;
-    const prev = localRowById.get(norm.i);
-    if (!prev) return norm;
-
-    const prevTime = Number(prev.ut || 0);
-    const nextTime = Number(norm.ut || 0);
-    const keepLocalFields = ST.dirty || (prevTime > 0 && prevTime >= nextTime);
-
-    if (keepLocalFields) {
-      const prevSrc = extractExplicitSource(prev, prev.v);
-      const prevStatus = extractExplicitStatus(prev, prev.v);
-      const mergedSrc = prevSrc || norm.src;
-      const mergedStatus = (prevStatus !== undefined && prevStatus !== null) ? prevStatus : norm.status;
-      norm.src = mergedSrc;
-      norm.status = mergedStatus;
-      norm.trangThai = mergedStatus;
-      if (!Array.isArray(norm.v)) norm.v = [mergedSrc, String(norm.r || 1), '', '', '', '', '', mergedStatus];
-      norm.v[0] = mergedSrc;
-      norm.v[7] = mergedStatus;
-      if (prev.folderId && prev._manualMoved) {
-        norm.folderId = prev.folderId;
-        norm._manualMoved = true;
-      }
-      if (prevTime > nextTime) norm.ut = prevTime;
-    }
-    return norm;
+  function pickNewerRow(a, b) {
+    const ta = Number((a && (a.ut || a.ct)) || 0);
+    const tb = Number((b && (b.ut || b.ct)) || 0);
+    if (tb > ta) return b;
+    if (ta > tb) return a;
+    const va = (a && Array.isArray(a.v) ? a.v.join('') : '').trim();
+    const vb = (b && Array.isArray(b.v) ? b.v.join('') : '').trim();
+    return vb.length > va.length ? b : a;
   }
 
   function buildStoreFromSheets(sheets, preserveMap = null) {
     const store = {};
     for (const item of flatNodes) store[item.node.id] = [];
-    const seenGlobal = new Set();
+    const byId = new Map();
 
-    const localRowById = new Map();
+    const registerRow = (rawRow, idx, cols, shId, blockTitle, fallbackNodeId, manualFlag = false) => {
+      const norm = normalizeRow(rawRow, idx, CFG.defaultSource, cols, shId);
+      if (manualFlag) norm._manualMoved = true;
+      const destId = classifyRowTarget(shId, blockTitle, norm, fallbackNodeId);
+      const key = norm.i || `${destId}:${idx}:${fold((norm.v || []).slice(2, 7).join('|'))}`;
+      norm.i = key;
+      norm.folderId = destId;
+
+      if (byId.has(key)) {
+        const existing = byId.get(key);
+        const winner = pickNewerRow(existing.row, norm);
+        winner.i = key;
+        winner.folderId = (winner === norm && manualFlag) ? destId : (existing.row._manualMoved ? existing.destId : destId);
+        byId.set(key, { row: winner, destId: winner.folderId });
+      } else {
+        byId.set(key, { row: norm, destId });
+      }
+    };
+
     if (preserveMap && typeof preserveMap === 'object') {
-      for (const arr of Object.values(preserveMap)) {
+      for (const [folderId, arr] of Object.entries(preserveMap)) {
         if (!Array.isArray(arr)) continue;
-        for (const r of arr) {
-          if (r && r.i) localRowById.set(r.i, r);
-        }
+        const resolvedId = resolveTargetNodeId(folderId) || folderId;
+        arr.forEach((r, idx) => registerRow(r, idx, STANDARD_COLS, resolvedId, '', resolvedId, !!(r && r._manualMoved)));
       }
     }
 
@@ -945,40 +889,19 @@
           if (!blk) continue;
           const blkTarget = resolveTargetNodeId(blk.title) || shTarget;
           (Array.isArray(blk.rows) ? blk.rows : []).forEach((r, idx) => {
-            let norm = normalizeRow(r, idx, CFG.defaultSource, blk.cols, shTarget || sh.id);
-            norm = mergeRowWithLocalOverrides(norm, localRowById);
-            const destId = classifyRowTarget(sh.id, blk.title, norm, blkTarget);
-            if (!store[destId]) store[destId] = [];
-            const key = norm.i || `${destId}:${idx}:${fold(norm.v.slice(2, 7).join('|'))}`;
-            if (seenGlobal.has(key)) return;
-            seenGlobal.add(key);
-            norm.i = key;
-            norm.folderId = destId;
-            norm.r = store[destId].length + 1;
-            norm.v[1] = String(norm.r);
-            store[destId].push(norm);
+            registerRow(r, idx, blk.cols, shTarget || sh.id, blk.title, blkTarget, !!(r && r._manualMoved));
           });
         }
       }
     }
 
-    if (preserveMap && typeof preserveMap === 'object') {
-      for (const [folderId, arr] of Object.entries(preserveMap)) {
-        const resolvedId = nodeById.has(folderId) ? folderId : resolveTargetNodeId(folderId);
-        if (!resolvedId || !Array.isArray(arr) || !arr.length) continue;
-        if (!Array.isArray(store[resolvedId])) store[resolvedId] = [];
-        for (const r of arr) {
-          const norm = normalizeRow(r, store[resolvedId].length, CFG.defaultSource, STANDARD_COLS, resolvedId);
-          if (!seenGlobal.has(norm.i)) {
-            seenGlobal.add(norm.i);
-            norm.folderId = resolvedId;
-            norm._manualMoved = true;
-            norm.r = store[resolvedId].length + 1;
-            norm.v[1] = String(norm.r);
-            store[resolvedId].push(norm);
-          }
-        }
-      }
+    for (const { row, destId } of byId.values()) {
+      const targetId = nodeById.has(destId) ? destId : 'vat-tu-khong-ro-nguon-goc';
+      if (!Array.isArray(store[targetId])) store[targetId] = [];
+      row.folderId = targetId;
+      row.r = store[targetId].length + 1;
+      if (Array.isArray(row.v)) row.v[1] = String(row.r);
+      store[targetId].push(row);
     }
 
     return store;
@@ -1071,6 +994,7 @@
     if (ST && ST.customFolders && typeof ST.customFolders === 'object') customFoldersByParent = clone(ST.customFolders);
     if (ST && ST.deletedFolders && typeof ST.deletedFolders === 'object') deletedFolders = clone(ST.deletedFolders);
     rebuildTreeIndex();
+    ensureCustomFoldersFromSheets(ST.sheets || []);
     ensureIds(ST.sheets || []);
     storeData = buildStoreFromSheets(ST.sheets || [], prevMap);
     ST.sheets = buildSheetsFromStore(storeData);
@@ -1107,6 +1031,7 @@
             : {});
         deletedFolders = (saved.deletedFolders && typeof saved.deletedFolders === 'object') ? clone(saved.deletedFolders) : {};
         rebuildTreeIndex();
+        ensureCustomFoldersFromSheets(saved.sheets);
         initCollapsedState(true);
         ensureIds(saved.sheets);
         storeData = buildStoreFromSheets(saved.sheets);
@@ -2278,25 +2203,33 @@
 
     if (payload && typeof payload === 'object') {
       const remoteUpdated = Number(payload.updatedAt || payload.ts || 0);
-      const localUpdated = Number(ST.updatedAt || 0);
-      const shouldAcceptRemote = !ST.dirty || (remoteUpdated > 0 && localUpdated > 0 && remoteUpdated > localUpdated);
-
-      if (shouldAcceptRemote) {
-        if (Array.isArray(payload.sheets)) ST.sheets = clone(payload.sheets);
-        if (payload.customFolders && typeof payload.customFolders === 'object') ST.customFolders = clone(payload.customFolders);
-        else if (payload.slips && payload.slips._customFolders && typeof payload.slips._customFolders === 'object') ST.customFolders = clone(payload.slips._customFolders);
-        if (payload.deletedFolders && typeof payload.deletedFolders === 'object') ST.deletedFolders = clone(payload.deletedFolders);
-        if (payload.slips && typeof payload.slips === 'object') ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
-        if (remoteUpdated > 0) ST.updatedAt = remoteUpdated;
-        ST.dirty = false;
+      if (payload.customFolders && typeof payload.customFolders === 'object') {
+        customFoldersByParent = Object.assign({}, customFoldersByParent, clone(payload.customFolders));
+        ST.customFolders = clone(customFoldersByParent);
+      } else if (payload.slips && payload.slips._customFolders && typeof payload.slips._customFolders === 'object') {
+        customFoldersByParent = Object.assign({}, customFoldersByParent, clone(payload.slips._customFolders));
+        ST.customFolders = clone(customFoldersByParent);
       }
+      if (payload.deletedFolders && typeof payload.deletedFolders === 'object') {
+        deletedFolders = Object.assign({}, deletedFolders, clone(payload.deletedFolders));
+        ST.deletedFolders = clone(deletedFolders);
+      }
+      if (payload.slips && typeof payload.slips === 'object') {
+        ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
+      }
+      if (Array.isArray(payload.sheets)) {
+        ensureCustomFoldersFromSheets(payload.sheets);
+        ensureIds(payload.sheets);
+        storeData = buildStoreFromSheets(payload.sheets, prevStoreMap);
+      } else {
+        storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
+      }
+      if (remoteUpdated > Number(ST.updatedAt || 0)) ST.updatedAt = remoteUpdated;
+      ST.dirty = false;
+    } else {
+      storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
     }
 
-    if (ST && ST.customFolders && typeof ST.customFolders === 'object') customFoldersByParent = clone(ST.customFolders);
-    if (ST && ST.deletedFolders && typeof ST.deletedFolders === 'object') deletedFolders = clone(ST.deletedFolders);
-    rebuildTreeIndex();
-    ensureIds(ST.sheets || []);
-    storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
     ST.sheets = buildSheetsFromStore(storeData);
     syncPublicHandles();
 
