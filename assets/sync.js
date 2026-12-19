@@ -1,16 +1,16 @@
 /* =====================================================================
    assets/sync.js – ĐỒNG BỘ DỮ LIỆU ĐA THIẾT BỊ & PHÂN QUYỀN (Admin vs Guest)
-   Phiên bản: 2026.11.23-2
+   Phiên bản: 2026.12.19-quota-folder-sync
    ===================================================================== */
 (function () {
   'use strict';
 
-  var BUILD = '2026.11.23-2';
+  var BUILD = '2026.12.19-quota-folder-sync';
   var SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   var DEFAULT_SOURCE = 'Không rõ nguồn';
   var STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
-  var QUOTA_COOLDOWN_MS = 15 * 60 * 1000; // 15 phút khi chạm Quota exceeded
-  var MIN_POLL_GAP_MS = 30 * 1000;        // tối thiểu 30s giữa 2 lần poll
+  var QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+  var MIN_POLL_GAP_MS = 30 * 1000;
 
   var DEFAULT_FIREBASE_CONFIG = {
     apiKey: 'AIzaSyAzE8Eb7Jd2j2FTt6nVw3gJ57ENBV-soeA',
@@ -162,7 +162,9 @@
     var vec = normVec(r && r.v, src);
     var st = String((r && r.status) || vec[7] || '');
     vec[7] = st;
+    var folderId = String((r && (r.folderId || r.sid)) || '');
     return hash(stable([
+      folderId,
       src,
       vec,
       st,
@@ -305,9 +307,12 @@
     var vec = normVec(r.v, src);
     var st = String(r.status || vec[7] || '');
     vec[7] = st;
+    var folderId = r.folderId || e.s.id || '';
     return {
       rid: r.i,
-      sid: e.s.id,
+      sid: folderId || e.s.id,
+      folderId: folderId,
+      _manualMoved: !!(r._manualMoved || folderId),
       bt: e.b.title,
       r: r.r || 0,
       ct: r.ct || 0,
@@ -475,8 +480,8 @@
   }
 
   function schedule(delay) {
-    var debounce = delay == null ? (Number(CS && CS.debounceMs) || 1200) : delay;
-    if (debounce < 800) debounce = 800;
+    var debounce = delay == null ? (Number(CS && CS.debounceMs) || 800) : delay;
+    if (debounce < 250) debounce = 250;
     if (!A || !ad || !S.user || isQuotaPaused()) return;
     if (!S.inited && S.ready.rows && S.ready.blocks && S.ready.folders) {
       S.inited = true;
@@ -538,7 +543,7 @@
       saveMeta();
       setState('ok');
       emitEvent('sync:updated', { direction: 'push', at: S.lastOk });
-      if (computeOps().length) schedule(1200);
+      if (computeOps().length) schedule(900);
     }).catch(function (e) {
       S.pushing = false;
       S.pending = ops.length;
@@ -635,24 +640,31 @@
     var vec = normVec(data.v, src);
     var st = String(data.status || vec[7] || '');
     vec[7] = st;
+    var folderId = data.folderId || data.sid || '';
 
     if (cur) {
       var r = cur.row;
       r.src = src;
       r.status = st;
       r.v = vec;
+      if (folderId) {
+        r.folderId = folderId;
+        r._manualMoved = true;
+      }
       delete r.c; delete r.x; delete r.n;
       ['f', 's'].forEach(function (k) { if (nz(data[k])) r[k] = clone(data[k]); else delete r[k]; });
       if (data.p && data.p.length) r.p = data.p.slice(); else delete r.p;
       if (A.touch) A.touch(r);
     } else {
-      var sid = data.sid || (A.ST && A.ST.sheets && A.ST.sheets[0] && A.ST.sheets[0].id);
+      var sid = folderId || data.sid || (A.ST && A.ST.sheets && A.ST.sheets[0] && A.ST.sheets[0].id);
       var b = ensureBlock(sid, data.bt || sid);
       if (!b) return false;
       var row = {
         r: data.r || 0,
         i: rid,
         ct: data.ct || 0,
+        folderId: sid,
+        _manualMoved: true,
         src: src,
         status: st,
         v: vec
@@ -813,7 +825,7 @@
       setState('ok');
     }
     if (S.inited && !S.pushing && !isQuotaPaused() && computeOps().length) {
-      schedule(1200);
+      schedule(900);
     }
   }
 
@@ -946,7 +958,7 @@
     S.err = '';
     startSub();
     if (!isQuotaPaused()) {
-      schedule(1200);
+      schedule(900);
     }
     if ($('#syncPanel')) renderPanel();
     applyRoleUI();
@@ -1300,7 +1312,7 @@
         if (ad && S.user && !isQuotaPaused()) {
           S.err = '';
           S.retry = 0;
-          schedule(1200);
+          schedule(900);
           pullNow(false);
         }
       });
