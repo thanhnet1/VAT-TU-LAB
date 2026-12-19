@@ -15,7 +15,7 @@
 (function () {
   'use strict';
 
-  const BUILD = '2026.11.23-2';
+  const BUILD = '2026.12.19-1';
   const SOURCE_OPTIONS = ['Vật tư', 'Tài sản', 'Đo kiểm', 'Sửa chữa', 'Không rõ nguồn'];
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
@@ -37,6 +37,18 @@
           icon: '🖧',
           allowCreate: true,
           children: [
+            {
+              id: 'mx960',
+              label: 'MX960',
+              icon: '📄',
+              matchKeywords: ['mx960', 'mx-960', 'mx 960']
+            },
+            {
+              id: 'mx2000',
+              label: 'MX2000',
+              icon: '📄',
+              matchKeywords: ['mx2000', 'mx-2000', 'mx 2000']
+            },
             {
               id: 'mx2008',
               label: 'MX2008',
@@ -542,6 +554,8 @@
       { id: 'cong-cu-dung-cu', label: 'Công cụ dụng cụ', icon: '📄', matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc'] }
     ];
     const fixedIpChildren = [
+      { id: 'mx960', label: 'MX960', icon: '📄', matchKeywords: ['mx960', 'mx-960', 'mx 960'] },
+      { id: 'mx2000', label: 'MX2000', icon: '📄', matchKeywords: ['mx2000', 'mx-2000', 'mx 2000'] },
       { id: 'mx2008', label: 'MX2008', icon: '📄', matchKeywords: ['mx2008', 'mx-2008', 'mx 2008'] },
       { id: 'thiet-bi-ip-khac', label: 'Thiết bị IP khác', icon: '📄', matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'asr9010', 'ne40e'] }
     ];
@@ -805,6 +819,8 @@
     if (resolvedSheetId && nodeById.has(resolvedSheetId)) return resolvedSheetId;
     if (blob.includes('sfp') || blob.includes('xsp') || blob.includes('qsfp') || blob.includes('xfp')) return 'module-xsp-sfp';
     if (blob.includes('mx2008') || blob.includes('mx-2008')) return 'mx2008';
+    if (blob.includes('mx960') || blob.includes('mx-960')) return 'mx960';
+    if (blob.includes('mx2000') || blob.includes('mx-2000')) return 'mx2000';
     if (rowNorm.src === 'Tài sản') return 'tai-san';
     return 'vat-tu-khong-ro-nguon-goc';
   }
@@ -1076,11 +1092,14 @@
     else if (typeof s.syncNow === 'function') s.syncNow();
   }
 
-  function triggerCloudPull() {
+  function triggerCloudPull(forceFull = false) {
     const s = window.Sync;
     if (!s) return;
     try {
-      if (typeof s.pull === 'function') {
+      if (forceFull && typeof s.pullFull === 'function') {
+        const res = s.pullFull();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.pull === 'function') {
         const res = s.pull();
         if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
       } else if (typeof s.fetch === 'function') {
@@ -1930,7 +1949,7 @@
     $('#btnOverviewAddItem', mainEl)?.addEventListener('click', () => openAddItemModal(V.activeId));
     $('#btnOverviewSync', mainEl)?.addEventListener('click', () => {
       if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open();
-      else triggerCloudPull();
+      else triggerCloudPull(true);
     });
     $('#btnOverviewExportAll', mainEl)?.addEventListener('click', () => exportAllXlsx('vat-tu-tai-san-all-sheets.xlsx'));
   }
@@ -2217,6 +2236,7 @@
       if (payload.slips && typeof payload.slips === 'object') {
         ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
       }
+      rebuildTreeIndex();
       if (Array.isArray(payload.sheets)) {
         ensureCustomFoldersFromSheets(payload.sheets);
         ensureIds(payload.sheets);
@@ -2227,6 +2247,7 @@
       if (remoteUpdated > Number(ST.updatedAt || 0)) ST.updatedAt = remoteUpdated;
       ST.dirty = false;
     } else {
+      rebuildTreeIndex();
       storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
     }
 
@@ -2387,9 +2408,9 @@
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) triggerCloudPull();
+      if (!document.hidden) triggerCloudPull(false);
     });
-    window.addEventListener('online', () => triggerCloudPull());
+    window.addEventListener('online', () => triggerCloudPull(false));
     window.addEventListener('hashchange', () => { parseHash(); render(); });
     window.addEventListener('lab:data-ready', e => {
       const next = (e && e.detail) || getExternalBaseline();
@@ -2407,7 +2428,7 @@
       const res = window.Sync.init(window.LabApp);
       const afterInit = () => {
         syncStoreFromST();
-        triggerCloudPull();
+        triggerCloudPull(false);
         render();
       };
       if (res && typeof res.then === 'function') res.then(afterInit).catch(afterInit);
@@ -2460,3 +2481,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
+```[cite: 1]
