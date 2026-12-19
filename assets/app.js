@@ -1,14 +1,13 @@
 /* =====================================================================
    assets/app.js – VẬT TƯ – TÀI SẢN
-   - Tự động sử dụng cây thư mục chuẩn nếu APP_CONFIG.treeMenu chưa cấu hình
-   - Cây thư mục chuẩn, thu gọn mặc định; "VT-TS điều chuyển" nằm cùng cấp "Tài sản"
-   - Mỗi thư mục "Tài sản cố định", "Công cụ dụng cụ", "MX960", "MX2000", "MX2008",
-     "Thiết bị IP khác", "Module / XSP / SFP các loại" chỉ xuất hiện duy nhất 1 lần
+   - Cây thư mục chuẩn theo sơ đồ ảnh mẫu (Thiết bị -> Truyền dẫn / IP / VSAT / Vô tuyến / Module)
+   - Thu gọn mặc định; "Vật tư - tài sản điều chuyển" nằm cuối cấp gốc cùng "Tài sản"
+   - Khử trùng lặp thư mục chuẩn & tự động ánh xạ các ID/sheet cũ về cây mới
    - Đồng bộ dữ liệu hai chiều mượt mà trên nhiều thiết bị (qua Sync) + hợp nhất rows theo ut
    - Tổng quan thống kê + màu phân biệt trạng thái + trạng thái đồng bộ
    - Tìm kiếm toàn bộ tại Trang chủ, tìm trong thư mục tại từng thư mục
    - Nút "+ Thêm vật tư" với danh sách sổ Mã VT / Tên VT / Serial / Part number
-   - Nút "VT-TS điều chuyển" + Cột Trạng thái (BBBG, PXK, Tốt, Hỏng) + Chuyển thư mục
+   - Nút "Vật tư - tài sản điều chuyển" + Cột Trạng thái (BBBG, PXK, Tốt, Hỏng) + Chuyển thư mục
    - Giữ bền vững giá trị cột Nguồn và Trạng thái khi tải lại trang / đồng bộ
    - Hiệu ứng làm nổi bật dòng đang thao tác để tránh nhầm sang dòng khác
    ===================================================================== */
@@ -20,70 +19,121 @@
   const DEFAULT_SOURCE = 'Không rõ nguồn';
   const STATUS_OPTIONS = ['', 'Tốt', 'Hỏng', 'PXK', 'BBBG'];
   const TRANSFER_FOLDER_ID = 'vt-ts-dieu-chuyen';
-  const TRANSFER_FOLDER_LABEL = 'VT-TS điều chuyển';
+  const TRANSFER_FOLDER_LABEL = 'Vật tư - tài sản điều chuyển';
   const STANDARD_COLS = ['Nguồn', 'STT', 'Tên Vật Tư', 'Serial', 'Mã VT', 'Part number', 'Ghi chú', 'Trạng thái'];
 
   const DEFAULT_TREE_MENU = [
     {
-      id: 'truyen-dan-thiet-bi',
-      label: 'Truyền dẫn & Thiết bị',
+      id: 'thiet-bi',
+      label: 'Thiết bị',
       icon: '📡',
       allowCreate: true,
       defaultGroup: 0,
       children: [
         {
-          id: 'thiet-bi-ip',
-          label: 'Thiết bị IP',
-          icon: '🖧',
+          id: 'truyen-dan',
+          label: 'Truyền dẫn',
+          icon: '💡',
           allowCreate: true,
           children: [
             {
-              id: 'mx960',
-              label: 'MX960',
-              icon: '📄',
-              matchKeywords: ['mx960', 'mx-960', 'mx 960']
+              id: 'infinera',
+              label: 'Infinera',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'xtc10', label: 'XTC10', icon: '📄', matchKeywords: ['xtc10', 'xtc-10', 'infinera'] },
+                { id: 'mtc9', label: 'MTC9', icon: '📄', matchKeywords: ['mtc9', 'mtc-9'] },
+                { id: 'otc9', label: 'OTC9', icon: '📄', matchKeywords: ['otc9', 'otc-9', 'otc-'] }
+              ]
             },
             {
-              id: 'mx2000',
-              label: 'MX2000',
-              icon: '📄',
-              matchKeywords: ['mx2000', 'mx-2000', 'mx 2000']
+              id: 'ciena',
+              label: 'Ciena',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'ciena-5430', label: '5430', icon: '📄', matchKeywords: ['5430', '6500t', '6500', 'ciena 5430'] },
+                { id: 'ciena-ome', label: 'OME', icon: '📄', matchKeywords: ['ome', 'ciena ome'] },
+                { id: 'ciena-bb', label: 'BB', icon: '📄', matchKeywords: ['ciena bb', 'bb'] }
+              ]
             },
             {
-              id: 'mx2008',
-              label: 'MX2008',
-              icon: '📄',
-              matchKeywords: ['mx2008', 'mx-2008', 'mx 2008']
+              id: 'nokia',
+              label: 'Nokia',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'nokia-bb', label: 'BB', icon: '📄', matchKeywords: ['nokia', 'bb1', '3kc', 'nokia bb'] }
+              ]
             },
             {
-              id: 'thiet-bi-ip-khac',
-              label: 'Thiết bị IP khác',
+              id: 'huawei',
+              label: 'Huawei',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'hw-8800', label: 'HW8800', icon: '📄', matchKeywords: ['8800', 'hw 8800', 'hw8800', 'osn8800'] },
+                { id: 'hw-7500', label: 'HW7500', icon: '📄', matchKeywords: ['7500', 'hw 7500', 'hw7500', 'osn7500'] },
+                { id: 'hw-3500', label: 'HW3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500', 'osn3500'] },
+                { id: 'hw-6800', label: 'HW6800', icon: '📄', matchKeywords: ['6800', 'hw 6800', 'hw6800', 'pss16', 'pss-16', 'pss-64'] },
+                { id: 'hw-3900', label: 'HW3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900', 'osn3900'] },
+                { id: 'hw-9500', label: 'HW9500', icon: '📄', matchKeywords: ['9500', 'hw 9500', 'hw9500', 'osn9500'] }
+              ]
+            },
+            {
+              id: 'ribbon-ericson',
+              label: 'Ribbon / Ericson',
               icon: '📄',
-              matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'asr9010', 'asr 9010', 'ne40e', 'router', 'switch']
+              matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255']
+            },
+            {
+              id: 'alcatel',
+              label: 'Alcatel',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'alcatel-1850-1830', label: '1850/1830', icon: '📄', matchKeywords: ['alcatel 1850/1830', 'alcatel 1850', 'alcatel 1830', '1850', '1830'] },
+                { id: 'alcatel-1662-1660', label: '1662/1660', icon: '📄', matchKeywords: ['alcatel 1662/1660', 'alcatel 1662', 'alcatel 1660', '1662', '1660'] }
+              ]
+            },
+            {
+              id: 'truyen-dan-khac',
+              label: 'Truyền dẫn khác',
+              icon: '📄',
+              matchKeywords: ['truyền dẫn khác', 'truyen dan khac', 'alcatel']
             }
           ]
         },
         {
-          id: 'thiet-bi-quang-wdm',
-          label: 'Thiết bị Quang / WDM',
-          icon: '💡',
+          id: 'thiet-bi-ip',
+          label: 'IP',
+          icon: '🖧',
           allowCreate: true,
           children: [
-            { id: 'xtc10', label: 'XTC10', icon: '📄', matchKeywords: ['xtc10', 'xtc-10'] },
-            { id: 'mtc9', label: 'MTC9', icon: '📄', matchKeywords: ['mtc9', 'mtc-9'] },
-            { id: 'otc9', label: 'OTC9', icon: '📄', matchKeywords: ['otc9', 'otc-'] },
-            { id: 'ciena-5430', label: 'Ciena 5430 / 6500T', icon: '📄', matchKeywords: ['5430', '6500t', '6500'] },
-            { id: 'ciena-ome', label: 'Ciena OME', icon: '📄', matchKeywords: ['ome'] },
-            { id: 'ciena-bb', label: 'Ciena BB', icon: '📄', matchKeywords: ['ciena bb', 'bb'] },
-            { id: 'nokia-bb', label: 'Nokia BB', icon: '📄', matchKeywords: ['nokia', 'bb1', '3kc'] },
-            { id: 'hw-6800', label: 'Huawei OSN 6800', icon: '📄', matchKeywords: ['6800', 'hw 6800', 'hw6800', 'pss16', 'pss-16', 'pss-64'] },
-            { id: 'hw-8800', label: 'Huawei OSN 8800', icon: '📄', matchKeywords: ['8800', 'hw 8800', 'hw8800', 'osn8800'] },
-            { id: 'hw-7500', label: 'Huawei OSN 7500', icon: '📄', matchKeywords: ['7500', 'hw 7500', 'hw7500'] },
-            { id: 'hw-3500', label: 'Huawei OSN 3500', icon: '📄', matchKeywords: ['3500', 'hw 3500', 'hw3500'] },
-            { id: 'hw-3900', label: 'Huawei OSN 3900', icon: '📄', matchKeywords: ['3900', 'hw 3900', 'hw3900'] },
-            { id: 'ribbon-ericson', label: 'Ribbon / Ericsson', icon: '📄', matchKeywords: ['ribbon', 'ericson', 'ericsson', 'mhl3000', 'oms3255', '3255'] },
-            { id: 'alcatel-1850-1830', label: 'Alcatel 1850/1830', icon: '📄', matchKeywords: ['alcatel 1850/1830', 'alcatel 1850', 'alcatel 1830', 'alcatel', '1850', '1830', '1660', '1662'] },
-            { id: 'truyen-dan-khac', label: 'Truyền dẫn khác', icon: '📄', matchKeywords: ['truyền dẫn khác', 'truyen dan khac'] }
+            {
+              id: 'juniper',
+              label: 'Juniper',
+              icon: '📁',
+              allowCreate: true,
+              children: [
+                { id: 'mx960', label: 'MX960', icon: '📄', matchKeywords: ['mx960', 'mx-960', 'mx 960'] },
+                { id: 'mx2008', label: 'MX2008', icon: '📄', matchKeywords: ['mx2008', 'mx-2008', 'mx 2008'] },
+                { id: 'mx2000', label: 'MX2000', icon: '📄', matchKeywords: ['mx2000', 'mx-2000', 'mx 2000'] }
+              ]
+            },
+            {
+              id: 'cisco',
+              label: 'Cisco',
+              icon: '📄',
+              matchKeywords: ['cisco', 'asr9010', 'asr 9010', 'ncs', 'catalyst']
+            },
+            {
+              id: 'thiet-bi-ip-khac',
+              label: 'IP khác',
+              icon: '📄',
+              matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'ip khác', 'ne40e', 'router', 'switch']
+            }
           ]
         },
         {
@@ -101,17 +151,17 @@
           children: []
         },
         {
-          id: 'module-xsp-sfp',
-          label: 'Module / XSP / SFP các loại',
+          id: 'module-sfp-xfp-cfp',
+          label: 'Module / SFP, XFP, CFP các loại',
           icon: '🔌',
           allowCreate: true,
-          matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'transceiver']
+          matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'cfp', 'transceiver', '光模块']
         }
       ]
     },
     {
       id: 'vat-tu-do-luong',
-      label: 'Vật tư Đo kiểm',
+      label: 'Vật tư đo kiểm',
       icon: '📏',
       allowCreate: true,
       defaultGroup: 1,
@@ -119,7 +169,7 @@
     },
     {
       id: 'vat-tu-sua-chua',
-      label: 'Vật tư Sửa chữa',
+      label: 'Vật tư sửa chữa',
       icon: '🛠',
       allowCreate: true,
       defaultGroup: 1,
@@ -127,7 +177,7 @@
     },
     {
       id: 'vat-tu-khong-ro-nguon-goc',
-      label: 'Vật tư Không rõ nguồn gốc',
+      label: 'Vật tư khác / Không rõ nguồn gốc',
       icon: '❓',
       allowCreate: true,
       defaultGroup: 1,
@@ -166,8 +216,8 @@
     sourceOptions: SOURCE_OPTIONS,
     defaultSource: DEFAULT_SOURCE,
     tableColumns: STANDARD_COLS,
-    storageKey: 'vat-tu-tai-san-lab-v2',
-    groupNames: ['Truyền dẫn & Thiết bị', 'Vật tư & Tài sản khác'],
+    storageKey: 'vat-tu-tai-san-lab-v3',
+    groupNames: ['Thiết bị', 'Vật tư & Tài sản khác'],
     sheetRouteMap: {},
     blockRouteMap: {},
     sheetLabels: {},
@@ -217,6 +267,19 @@
     sync: 'padding:6px 11px;border-radius:7px;border:1px solid #0d9488;background:#f0fdfa;color:#0f766e;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;',
     exportBtn: 'padding:6px 11px;border-radius:7px;border:1px solid #16a34a;background:#f0fdf4;color:#15803d;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;',
     neutral: 'padding:6px 11px;border-radius:7px;border:1px solid #cbd5e1;background:#ffffff;color:#1e293b;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;'
+  };
+
+  const LEGACY_ID_MAP = {
+    'truyen-dan-thiet-bi': 'thiet-bi',
+    'thiet-bi-quang-wdm': 'truyen-dan',
+    'module-xsp-sfp': 'module-sfp-xfp-cfp',
+    'vat-tu-do-luong': 'vat-tu-do-luong',
+    'vat-tu-khong-ro-nguon-goc': 'vat-tu-khong-ro-nguon-goc',
+    'mx-960': 'mx960',
+    'mx-2000': 'mx2000',
+    'mx-2008': 'mx2008',
+    'vt-do-kiem': 'vat-tu-do-luong',
+    'khong-ro-ng': 'vat-tu-khong-ro-nguon-goc'
   };
 
   const $ = (s, el = document) => el.querySelector(s);
@@ -461,7 +524,7 @@
       if (explicitSrc) {
         src = explicitSrc;
       } else {
-        const rowContext = `${tenVT} ${ghiChu} ${sheetId === 'vt-do-kiem' ? 'do kiem' : ''} ${sheetId === 'khong-ro-ng' ? 'khong ro' : ''}`;
+        const rowContext = `${tenVT} ${ghiChu} ${sheetId === 'vat-tu-do-luong' ? 'do kiem' : ''} ${sheetId === 'vat-tu-khong-ro-nguon-goc' ? 'khong ro' : ''}`;
         src = inferSourceFromRow(rowContext, fallbackSrc);
       }
     } else {
@@ -494,18 +557,15 @@
     if (!node || typeof node !== 'object') return '';
     const idNorm = fold(node.id).replace(/[^a-z0-9]/g, '');
     const lblNorm = fold(node.label).replace(/[^a-z0-9]/g, '');
-    if (node.id === 'tai-san-co-dinh' || lblNorm === 'taisancodinh' || lblNorm === 'tscd') {
-      return 'canon:tai-san-co-dinh';
-    }
-    if (node.id === 'cong-cu-dung-cu' || lblNorm === 'congcudungcu' || lblNorm === 'ccdc') {
-      return 'canon:cong-cu-dung-cu';
-    }
+    if (node.id === 'tai-san-co-dinh' || lblNorm === 'taisancodinh' || lblNorm === 'tscd') return 'canon:tai-san-co-dinh';
+    if (node.id === 'cong-cu-dung-cu' || lblNorm === 'congcudungcu' || lblNorm === 'ccdc') return 'canon:cong-cu-dung-cu';
     if (idNorm === 'mx960' || lblNorm === 'mx960') return 'canon:mx960';
     if (idNorm === 'mx2000' || lblNorm === 'mx2000') return 'canon:mx2000';
     if (idNorm === 'mx2008' || lblNorm === 'mx2008') return 'canon:mx2008';
-    if (idNorm === 'thietbiipkhac' || lblNorm === 'thietbiipkhac') return 'canon:thiet-bi-ip-khac';
-    if (idNorm === 'modulexspsfp' || idNorm === 'modulexspsfpcaloat' || lblNorm.includes('modulexspsfp')) {
-      return 'canon:module-xsp-sfp';
+    if (idNorm === 'cisco' || lblNorm === 'cisco') return 'canon:cisco';
+    if (idNorm === 'thietbiipkhac' || lblNorm === 'ipkhac' || lblNorm === 'thietbiipkhac') return 'canon:thiet-bi-ip-khac';
+    if (idNorm === 'modulesfpxfpcfp' || idNorm === 'modulexspsfp' || lblNorm.includes('modulesfp') || lblNorm.includes('modulexspsfp')) {
+      return 'canon:module-sfp-xfp-cfp';
     }
     return '';
   }
@@ -531,8 +591,9 @@
       if (canon === 'canon:mx960') { copy.id = 'mx960'; copy.label = copy.label || 'MX960'; }
       if (canon === 'canon:mx2000') { copy.id = 'mx2000'; copy.label = copy.label || 'MX2000'; }
       if (canon === 'canon:mx2008') { copy.id = 'mx2008'; copy.label = copy.label || 'MX2008'; }
-      if (canon === 'canon:thiet-bi-ip-khac') { copy.id = 'thiet-bi-ip-khac'; copy.label = copy.label || 'Thiết bị IP khác'; }
-      if (canon === 'canon:module-xsp-sfp') { copy.id = 'module-xsp-sfp'; copy.label = copy.label || 'Module / XSP / SFP các loại'; }
+      if (canon === 'canon:cisco') { copy.id = 'cisco'; copy.label = copy.label || 'Cisco'; }
+      if (canon === 'canon:thiet-bi-ip-khac') { copy.id = 'thiet-bi-ip-khac'; copy.label = copy.label || 'IP khác'; }
+      if (canon === 'canon:module-sfp-xfp-cfp') { copy.id = 'module-sfp-xfp-cfp'; copy.label = copy.label || 'Module / SFP, XFP, CFP các loại'; }
       out.push(copy);
     }
     return out;
@@ -553,19 +614,11 @@
       { id: 'tai-san-co-dinh', label: 'Tài sản cố định', icon: '📄', matchKeywords: ['tài sản cố định', 'tai san co dinh', 'tscd'] },
       { id: 'cong-cu-dung-cu', label: 'Công cụ dụng cụ', icon: '📄', matchKeywords: ['công cụ dụng cụ', 'cong cu dung cu', 'ccdc'] }
     ];
-    const fixedIpChildren = [
+    const fixedJuniperChildren = [
       { id: 'mx960', label: 'MX960', icon: '📄', matchKeywords: ['mx960', 'mx-960', 'mx 960'] },
-      { id: 'mx2000', label: 'MX2000', icon: '📄', matchKeywords: ['mx2000', 'mx-2000', 'mx 2000'] },
       { id: 'mx2008', label: 'MX2008', icon: '📄', matchKeywords: ['mx2008', 'mx-2008', 'mx 2008'] },
-      { id: 'thiet-bi-ip-khac', label: 'Thiết bị IP khác', icon: '📄', matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'asr9010', 'ne40e'] }
+      { id: 'mx2000', label: 'MX2000', icon: '📄', matchKeywords: ['mx2000', 'mx-2000', 'mx 2000'] }
     ];
-    const fixedModuleNode = {
-      id: 'module-xsp-sfp',
-      label: 'Module / XSP / SFP các loại',
-      icon: '🔌',
-      allowCreate: true,
-      matchKeywords: ['module', 'xsp', 'sfp', 'qsfp', 'xfp', 'transceiver']
-    };
 
     const mergeRequired = (existingChildren, requiredList) => {
       const merged = [];
@@ -592,10 +645,9 @@
 
     return dedupeSiblingNodes(nodes).map(node => {
       if (!node || typeof node !== 'object') return node;
-      let nextChildren = Array.isArray(node.children) ? ensureRequiredSubfolders(node.children) : [];
+      const nextChildren = Array.isArray(node.children) ? ensureRequiredSubfolders(node.children) : [];
       if (node.id === 'tai-san') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, fixedAssetChildren) });
-      if (node.id === 'thiet-bi-ip') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, fixedIpChildren) });
-      if (node.id === 'truyen-dan-thiet-bi') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, [fixedModuleNode]) });
+      if (node.id === 'juniper') return Object.assign({}, node, { allowCreate: true, children: mergeRequired(nextChildren, fixedJuniperChildren) });
       return Object.assign({}, node, { children: nextChildren });
     });
   }
@@ -608,7 +660,7 @@
       isDynamicGroup: true,
       allowCreate: false,
       children: [],
-      matchKeywords: ['vt-ts dieu chuyen', 'bbbg', 'pxk', 'ban giao']
+      matchKeywords: ['vt-ts dieu chuyen', 'vat tu - tai san dieu chuyen', 'bbbg', 'pxk', 'ban giao']
     };
   }
 
@@ -620,16 +672,13 @@
       }));
   }
 
-  function insertTransferNextToAsset(nodes = []) {
+  function insertTransferAtEnd(nodes = []) {
     const cleaned = ensureRequiredSubfolders(stripTransferFolderDeep(nodes));
-    const transferNode = buildSingleTransferRoot();
-    const assetIdx = cleaned.findIndex(n => n && (n.id === 'tai-san' || fold(n.label).includes('tai san')));
-    if (assetIdx >= 0) cleaned.splice(assetIdx + 1, 0, transferNode);
-    else cleaned.push(transferNode);
+    cleaned.push(buildSingleTransferRoot());
     return dedupeSiblingNodes(cleaned);
   }
 
-  CFG.treeMenu = insertTransferNextToAsset(CFG.treeMenu);
+  CFG.treeMenu = insertTransferAtEnd(CFG.treeMenu);
 
   function cloneTreeWithCustomFolders(nodes = [], customMap = {}, deletedMap = {}) {
     const baseCanon = collectTreeCanonKeys(nodes);
@@ -654,7 +703,7 @@
         : [];
       return Object.assign({}, node, { children: dedupeSiblingNodes([...children, ...extra]) });
     });
-    return insertTransferNextToAsset(mapped);
+    return insertTransferAtEnd(mapped);
   }
 
   function isDeletableFolderId(nodeId, customMap = {}) {
@@ -686,13 +735,51 @@
     const sourceTree = (Array.isArray(window.APP_CONFIG?.treeMenu) && window.APP_CONFIG.treeMenu.length)
       ? window.APP_CONFIG.treeMenu
       : (CFG.treeMenu && CFG.treeMenu.length ? CFG.treeMenu : DEFAULT_TREE_MENU);
-    CFG.treeMenu = insertTransferNextToAsset(sourceTree);
+    CFG.treeMenu = insertTransferAtEnd(sourceTree);
     activeTree = cloneTreeWithCustomFolders(CFG.treeMenu, customFoldersByParent, deletedFolders);
     flatNodes = flattenTree(activeTree);
     nodeById = new Map(flatNodes.map(item => [item.node.id, item]));
   }
 
   rebuildTreeIndex();
+
+  function resolveTargetNodeId(textOrId) {
+    if (!textOrId) return null;
+    const raw = String(textOrId).trim();
+    if (LEGACY_ID_MAP[raw] && nodeById.has(LEGACY_ID_MAP[raw])) return LEGACY_ID_MAP[raw];
+    if (nodeById.has(raw)) return raw;
+    if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw]) {
+      const mapped = LEGACY_ID_MAP[CFG.sheetRouteMap[raw]] || CFG.sheetRouteMap[raw];
+      if (nodeById.has(mapped)) return mapped;
+    }
+    const f = fold(raw);
+    const compact = f.replace(/[^a-z0-9]/g, '');
+    if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen' || f.includes('dieu chuyen')) return TRANSFER_FOLDER_ID;
+    if (compact === 'taisancodinh' || compact === 'tscd') return nodeById.has('tai-san-co-dinh') ? 'tai-san-co-dinh' : null;
+    if (compact === 'congcudungcu' || compact === 'ccdc') return nodeById.has('cong-cu-dung-cu') ? 'cong-cu-dung-cu' : null;
+    if (compact === 'mx960' && nodeById.has('mx960')) return 'mx960';
+    if (compact === 'mx2000' && nodeById.has('mx2000')) return 'mx2000';
+    if (compact === 'mx2008' && nodeById.has('mx2008')) return 'mx2008';
+    if (compact === 'cisco' && nodeById.has('cisco')) return 'cisco';
+    if ((compact === 'thietbiipkhac' || f.includes('thiet bi ip khac') || f === 'ip khac') && nodeById.has('thiet-bi-ip-khac')) {
+      return 'thiet-bi-ip-khac';
+    }
+    if ((compact.includes('modulesfp') || compact.includes('modulexspsfp') || f.includes('module') || f.includes('sfp') || f.includes('xfp') || f.includes('cfp')) && nodeById.has('module-sfp-xfp-cfp')) {
+      return 'module-sfp-xfp-cfp';
+    }
+    if (CFG.blockRouteMap) {
+      for (const [k, targetId] of Object.entries(CFG.blockRouteMap)) {
+        const resolvedT = LEGACY_ID_MAP[targetId] || targetId;
+        if ((f === fold(k) || f.includes(fold(k))) && nodeById.has(resolvedT)) return resolvedT;
+      }
+    }
+    for (const item of flatNodes) {
+      const n = item.node;
+      if (fold(n.label) === f) return n.id;
+      if (Array.isArray(n.matchKeywords) && n.matchKeywords.some(kw => fold(kw) === f)) return n.id;
+    }
+    return null;
+  }
 
   function ensureCustomFoldersFromSheets(sheets) {
     if (!Array.isArray(sheets)) return;
@@ -703,7 +790,7 @@
       if (resolved && nodeById.has(resolved)) continue;
       const hasRows = Array.isArray(sh.blocks) && sh.blocks.some(b => Array.isArray(b.rows) && b.rows.length > 0);
       if (!hasRows) continue;
-      const parentId = (sh.categoryId && nodeById.has(sh.categoryId)) ? sh.categoryId : 'thiet-bi-quang-wdm';
+      const parentId = (sh.categoryId && nodeById.has(sh.categoryId)) ? sh.categoryId : 'truyen-dan';
       if (!Array.isArray(customFoldersByParent[parentId])) customFoldersByParent[parentId] = [];
       if (!customFoldersByParent[parentId].some(x => x && x.id === sh.id)) {
         customFoldersByParent[parentId].push({
@@ -738,42 +825,6 @@
     return `class="${extraClass}" ${attrs} title="${esc(title)}" aria-disabled="${V.edit ? 'false' : 'true'}" style="${style}"`;
   }
 
-  function resolveTargetNodeId(textOrId) {
-    if (!textOrId) return null;
-    const raw = String(textOrId).trim();
-    if (nodeById.has(raw)) return raw;
-    if (CFG.sheetRouteMap && CFG.sheetRouteMap[raw] && nodeById.has(CFG.sheetRouteMap[raw])) return CFG.sheetRouteMap[raw];
-    const f = fold(raw);
-    const compact = f.replace(/[^a-z0-9]/g, '');
-    if (f === TRANSFER_FOLDER_ID || f === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
-    if (compact === 'taisancodinh' || compact === 'tscd') return nodeById.has('tai-san-co-dinh') ? 'tai-san-co-dinh' : null;
-    if (compact === 'congcudungcu' || compact === 'ccdc') return nodeById.has('cong-cu-dung-cu') ? 'cong-cu-dung-cu' : null;
-    if (compact === 'mx960' && nodeById.has('mx960')) return 'mx960';
-    if (compact === 'mx2000' && nodeById.has('mx2000')) return 'mx2000';
-    if (compact === 'mx2008' && nodeById.has('mx2008')) return 'mx2008';
-    if ((compact === 'thietbiipkhac' || f.includes('thiet bi ip khac')) && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
-    if ((compact.includes('modulexspsfp') || f.includes('module') || f.includes('sfp') || f.includes('xsp')) && nodeById.has('module-xsp-sfp')) {
-      return 'module-xsp-sfp';
-    }
-    if (f === 'alcatel-1850-1830' || f === 'alcatel 1850/1830' || f === 'alcatel 1850 1830') {
-      if (nodeById.has('alcatel-1850-1830')) return 'alcatel-1850-1830';
-    }
-    if (f === 'truyen-dan-khac' || f === 'truyen dan khac') {
-      if (nodeById.has('truyen-dan-khac')) return 'truyen-dan-khac';
-    }
-    if (CFG.blockRouteMap) {
-      for (const [k, targetId] of Object.entries(CFG.blockRouteMap)) {
-        if ((f === fold(k) || f.includes(fold(k))) && nodeById.has(targetId)) return targetId;
-      }
-    }
-    for (const item of flatNodes) {
-      const n = item.node;
-      if (fold(n.label) === f) return n.id;
-      if (Array.isArray(n.matchKeywords) && n.matchKeywords.some(kw => fold(kw) === f)) return n.id;
-    }
-    return null;
-  }
-
   function classifyRowTarget(sheetId, blockTitle, rowNorm, fallbackNodeId) {
     const rawExplicit = rowNorm && rowNorm.folderId ? String(rowNorm.folderId).trim() : '';
     const explicitFolderId = resolveTargetNodeId(rawExplicit) || rawExplicit;
@@ -783,7 +834,7 @@
       const expEntry = nodeById.get(explicitFolderId);
       if (expEntry && expEntry.node && (
         expEntry.node.isCustom ||
-        ['alcatel-1850-1830', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'thiet-bi-ip-khac', 'module-xsp-sfp'].includes(explicitFolderId)
+        ['alcatel-1850-1830', 'alcatel-1662-1660', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'cisco', 'thiet-bi-ip-khac', 'module-sfp-xfp-cfp', 'xtc10', 'mtc9', 'otc9', 'ciena-5430', 'ciena-ome', 'ciena-bb', 'nokia-bb', 'hw-8800', 'hw-7500', 'hw-3500', 'hw-6800', 'hw-3900', 'hw-9500', 'ribbon-ericson'].includes(explicitFolderId)
       )) {
         return explicitFolderId;
       }
@@ -793,7 +844,7 @@
       const fbEntry = nodeById.get(fallbackNodeId);
       if (fbEntry && fbEntry.node && (
         fbEntry.node.isCustom ||
-        ['alcatel-1850-1830', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'thiet-bi-ip-khac', 'module-xsp-sfp'].includes(fallbackNodeId)
+        ['alcatel-1850-1830', 'alcatel-1662-1660', 'truyen-dan-khac', 'tai-san-co-dinh', 'cong-cu-dung-cu', 'mx960', 'mx2000', 'mx2008', 'cisco', 'thiet-bi-ip-khac', 'module-sfp-xfp-cfp', 'xtc10', 'mtc9', 'otc9', 'ciena-5430', 'ciena-ome', 'ciena-bb', 'nokia-bb', 'hw-8800', 'hw-7500', 'hw-3500', 'hw-6800', 'hw-3900', 'hw-9500', 'ribbon-ericson'].includes(fallbackNodeId)
       )) {
         return fallbackNodeId;
       }
@@ -805,22 +856,21 @@
     const v = rowNorm.v || [];
     const blob = fold(`${blockTitle} ${v[2] || ''} ${v[3] || ''} ${v[4] || ''} ${v[5] || ''} ${v[6] || ''} ${v[7] || ''}`);
 
-    if (bt === 'vt-ts dieu chuyen') return TRANSFER_FOLDER_ID;
+    if (bt.includes('dieu chuyen')) return TRANSFER_FOLDER_ID;
     if (bt.includes('tai san co dinh') || bt === 'tscd') return 'tai-san-co-dinh';
     if (bt.includes('cong cu dung cu') || bt === 'ccdc') return 'cong-cu-dung-cu';
     if ((bt.includes('mx2008') || bt.includes('mx-2008')) && nodeById.has('mx2008')) return 'mx2008';
     if ((bt.includes('mx960') || bt.includes('mx-960')) && nodeById.has('mx960')) return 'mx960';
     if ((bt.includes('mx2000') || bt.includes('mx-2000')) && nodeById.has('mx2000')) return 'mx2000';
+    if (bt.includes('cisco') && nodeById.has('cisco')) return 'cisco';
     if ((bt.includes('thiet bi ip khac') || bt === 'ip khac') && nodeById.has('thiet-bi-ip-khac')) return 'thiet-bi-ip-khac';
-    if ((bt.includes('module') || bt.includes('xsp') || bt.includes('sfp')) && nodeById.has('module-xsp-sfp')) return 'module-xsp-sfp';
+    if ((bt.includes('module') || bt.includes('sfp') || bt.includes('xfp') || bt.includes('cfp')) && nodeById.has('module-sfp-xfp-cfp')) return 'module-sfp-xfp-cfp';
 
     if (fallbackNodeId && nodeById.has(fallbackNodeId)) return fallbackNodeId;
     if (explicitFolderId && nodeById.has(explicitFolderId)) return explicitFolderId;
     if (resolvedSheetId && nodeById.has(resolvedSheetId)) return resolvedSheetId;
-    if (blob.includes('sfp') || blob.includes('xsp') || blob.includes('qsfp') || blob.includes('xfp')) return 'module-xsp-sfp';
+    if (blob.includes('sfp') || blob.includes('xfp') || blob.includes('cfp') || blob.includes('qsfp')) return 'module-sfp-xfp-cfp';
     if (blob.includes('mx2008') || blob.includes('mx-2008')) return 'mx2008';
-    if (blob.includes('mx960') || blob.includes('mx-960')) return 'mx960';
-    if (blob.includes('mx2000') || blob.includes('mx-2000')) return 'mx2000';
     if (rowNorm.src === 'Tài sản') return 'tai-san';
     return 'vat-tu-khong-ro-nguon-goc';
   }
@@ -1092,14 +1142,11 @@
     else if (typeof s.syncNow === 'function') s.syncNow();
   }
 
-  function triggerCloudPull(forceFull = false) {
+  function triggerCloudPull() {
     const s = window.Sync;
     if (!s) return;
     try {
-      if (forceFull && typeof s.pullFull === 'function') {
-        const res = s.pullFull();
-        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
-      } else if (typeof s.pull === 'function') {
+      if (typeof s.pull === 'function') {
         const res = s.pull();
         if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
       } else if (typeof s.fetch === 'function') {
@@ -1177,9 +1224,10 @@
   }
 
   function getRowsForNode(nodeId) {
-    if (!nodeId) return [];
-    if (!Array.isArray(storeData[nodeId])) storeData[nodeId] = [];
-    return storeData[nodeId];
+    const resolved = resolveTargetNodeId(nodeId) || nodeId;
+    if (!resolved) return [];
+    if (!Array.isArray(storeData[resolved])) storeData[resolved] = [];
+    return storeData[resolved];
   }
 
   function countNodeRowsDeep(node) {
@@ -1536,8 +1584,8 @@
     const candidateEntry = nodeById.get(parentId);
     const parentEntry = (candidateEntry && candidateEntry.node.id !== TRANSFER_FOLDER_ID)
       ? candidateEntry
-      : (nodeById.get('thiet-bi-quang-wdm') || nodeById.get('thiet-bi-ip') || flatNodes[0]);
-    const resolvedParentId = parentEntry ? parentEntry.node.id : 'thiet-bi-quang-wdm';
+      : (nodeById.get('truyen-dan') || nodeById.get('thiet-bi-ip') || flatNodes[0]);
+    const resolvedParentId = parentEntry ? parentEntry.node.id : 'truyen-dan';
     const rawName = prompt(`Nhập tên thư mục mới trong "${parentEntry ? parentEntry.node.label : 'Thư mục'}":`);
     if (!rawName || !rawName.trim()) return;
     const cleanName = rawName.trim();
@@ -1552,8 +1600,9 @@
       ['mx960', 'canon:mx960', 'MX960'],
       ['mx2000', 'canon:mx2000', 'MX2000'],
       ['mx2008', 'canon:mx2008', 'MX2008'],
-      ['thietbiipkhac', 'canon:thiet-bi-ip-khac', 'Thiết bị IP khác'],
-      ['modulexspsfp', 'canon:module-xsp-sfp', 'Module / XSP / SFP các loại']
+      ['cisco', 'canon:cisco', 'Cisco'],
+      ['thietbiipkhac', 'canon:thiet-bi-ip-khac', 'IP khác'],
+      ['modulesfpxfpcfp', 'canon:module-sfp-xfp-cfp', 'Module / SFP, XFP, CFP các loại']
     ];
     for (const [key, canon, lbl] of canonChecks) {
       if (compactName === key || compactName.includes(key)) {
@@ -1667,7 +1716,7 @@
     const sb = $('#sidebar');
     if (!sb) return;
 
-    const treeTargetParent = (V.activeId && V.activeId !== TRANSFER_FOLDER_ID) ? V.activeId : 'thiet-bi-quang-wdm';
+    const treeTargetParent = (V.activeId && V.activeId !== TRANSFER_FOLDER_ID) ? V.activeId : 'truyen-dan';
 
     const renderNodes = (nodes, depth = 0) => {
       if (!Array.isArray(nodes) || !nodes.length) return '';
@@ -1716,8 +1765,8 @@
         </button>
         <div style="display:flex;gap:5px;margin-bottom:8px;">
           <button type="button" data-create-folder="${esc(treeTargetParent)}" style="flex:1;text-align:center;padding:5px 6px;border:1px dashed rgba(11,58,91,.35);border-radius:6px;background:rgba(11,58,91,.04);color:#0b3a5b;font-size:11.5px;font-weight:600;cursor:pointer;">＋ Thư mục</button>
-          <button type="button" id="btnTreeCollapseAll" title="Thu gọn tất cả thư mục" style="padding:5px 7px;border:1px solid rgba(11,58,91,.22);border-radius:6px;background:#fff;color:#0b3a5b;font-size:11.5px;cursor:pointer;">▾ Thu gọn</button>
-          <button type="button" id="btnTreeExpandAll" title="Mở rộng tất cả thư mục" style="padding:5px 7px;border:1px solid rgba(11,58,91,.22);border-radius:6px;background:#fff;color:#0b3a5b;font-size:11.5px;cursor:pointer;">▸ Mở hết</button>
+          <button type="button" id="btnTreeCollapseAll" title="Thu gọn tất cả thư mục" style="padding:5px 7px;border:1px solid rgba(11,58,91,.22);border-radius:6px;background:#fff;color:#0b3a5b;font-size:11.5px;cursor:pointer;">▸ Thu gọn</button>
+          <button type="button" id="btnTreeExpandAll" title="Mở rộng tất cả thư mục" style="padding:5px 7px;border:1px solid rgba(11,58,91,.22);border-radius:6px;background:#fff;color:#0b3a5b;font-size:11.5px;cursor:pointer;">▾ Mở hết</button>
         </div>
         ${renderNodes(activeTree, 0)}
       </div>
@@ -1945,11 +1994,11 @@
 
     $$('[data-open-node]', mainEl).forEach(btn => btn.addEventListener('click', () => openNodeInSheet(btn.getAttribute('data-open-node'))));
     $('#btnOverviewTransfer', mainEl)?.addEventListener('click', () => openTransferModal(null));
-    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder('thiet-bi-quang-wdm'));
+    $('#btnOverviewAddFolder', mainEl)?.addEventListener('click', () => createFolderUnder('truyen-dan'));
     $('#btnOverviewAddItem', mainEl)?.addEventListener('click', () => openAddItemModal(V.activeId));
     $('#btnOverviewSync', mainEl)?.addEventListener('click', () => {
       if (window.Sync && typeof window.Sync.open === 'function') window.Sync.open();
-      else triggerCloudPull(true);
+      else triggerCloudPull();
     });
     $('#btnOverviewExportAll', mainEl)?.addEventListener('click', () => exportAllXlsx('vat-tu-tai-san-all-sheets.xlsx'));
   }
@@ -2236,7 +2285,6 @@
       if (payload.slips && typeof payload.slips === 'object') {
         ST.slips = Object.assign({ xuat: [], nhap: [] }, clone(payload.slips));
       }
-      rebuildTreeIndex();
       if (Array.isArray(payload.sheets)) {
         ensureCustomFoldersFromSheets(payload.sheets);
         ensureIds(payload.sheets);
@@ -2247,7 +2295,6 @@
       if (remoteUpdated > Number(ST.updatedAt || 0)) ST.updatedAt = remoteUpdated;
       ST.dirty = false;
     } else {
-      rebuildTreeIndex();
       storeData = buildStoreFromSheets(ST.sheets || [], prevStoreMap);
     }
 
@@ -2408,9 +2455,9 @@
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) triggerCloudPull(false);
+      if (!document.hidden) triggerCloudPull();
     });
-    window.addEventListener('online', () => triggerCloudPull(false));
+    window.addEventListener('online', () => triggerCloudPull());
     window.addEventListener('hashchange', () => { parseHash(); render(); });
     window.addEventListener('lab:data-ready', e => {
       const next = (e && e.detail) || getExternalBaseline();
@@ -2428,7 +2475,7 @@
       const res = window.Sync.init(window.LabApp);
       const afterInit = () => {
         syncStoreFromST();
-        triggerCloudPull(false);
+        triggerCloudPull();
         render();
       };
       if (res && typeof res.then === 'function') res.then(afterInit).catch(afterInit);
@@ -2481,4 +2528,3 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
-```[cite: 1]
