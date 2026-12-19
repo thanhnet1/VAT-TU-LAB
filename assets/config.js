@@ -19,6 +19,18 @@
           allowCreate: true,
           children: [
             {
+              id: 'mx960',
+              label: 'MX960',
+              icon: '📄',
+              matchKeywords: ['mx960', 'mx-960', 'mx 960']
+            },
+            {
+              id: 'mx2000',
+              label: 'MX2000',
+              icon: '📄',
+              matchKeywords: ['mx2000', 'mx-2000', 'mx 2000']
+            },
+            {
               id: 'mx2008',
               label: 'MX2008',
               icon: '📄',
@@ -158,3 +170,79 @@
     treeMenu: (Array.isArray(existing.treeMenu) && existing.treeMenu.length) ? existing.treeMenu : DEFAULT_TREE_MENU
   });
 })();
+```[cite: 2]
+
+#### `app.js` (các phần chỉnh sửa chính — giữ nguyên toàn bộ UI/tính năng còn lại)
+Trong `app.js`, áp dụng các cập nhật sau (hoặc thay toàn bộ khối tương ứng):
+
+1. Thêm `mx960` và `mx2000` vào `DEFAULT_TREE_MENU` (dưới `thiet-bi-ip`)[cite: 1, 2].
+2. Trong `ensureRequiredSubfolders`:
+```javascript
+    const fixedIpChildren = [
+      { id: 'mx960', label: 'MX960', icon: '📄', matchKeywords: ['mx960', 'mx-960', 'mx 960'] },
+      { id: 'mx2000', label: 'MX2000', icon: '📄', matchKeywords: ['mx2000', 'mx-2000', 'mx 2000'] },
+      { id: 'mx2008', label: 'MX2008', icon: '📄', matchKeywords: ['mx2008', 'mx-2008', 'mx 2008'] },
+      { id: 'thiet-bi-ip-khac', label: 'Thiết bị IP khác', icon: '📄', matchKeywords: ['thiet bi ip khac', 'thiết bị ip khác', 'ip khac', 'asr9010', 'ne40e'] }
+    ];
+```[cite: 1]
+3. Trong `triggerCloudPull` (khi bấm đồng bộ thủ công từ `btnOverviewSync`, hỗ trợ kéo đầy đủ nếu cần):
+```javascript
+  function triggerCloudPull(forceFull) {
+    const s = window.Sync;
+    if (!s) return;
+    try {
+      if (forceFull && typeof s.pullFull === 'function') {
+        const res = s.pullFull();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.pull === 'function') {
+        const res = s.pull();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.fetch === 'function') {
+        const res = s.fetch();
+        if (res && typeof res.then === 'function') res.then(d => { if (d) refreshFromSync(d); }).catch(() => {});
+      } else if (typeof s.syncNow === 'function') {
+        s.syncNow();
+      }
+    } catch (_) {}
+  }
+```[cite: 1, 3]
+4. Trong `refreshFromSync`: ưu tiên giữ `storeData` được hợp nhất từ `payload.sheets` **và** `prevStoreMap`, đồng thời gọi `rebuildTreeIndex()` trước khi `buildStoreFromSheets` để mọi `folderId` như `mx960`, `mx2000`, `mx2008`, `thiet-bi-ip-khac` đều có bucket sẵn[cite: 1, 3].
+
+#### `sync.js` (các chỉnh sửa trọng tâm để đồng bộ thư mục & dòng đầy đủ)
+1. Trong `firebaseAdapter.buildColQuery`: khi `col === 'folders'`, luôn lấy toàn bộ danh sách thư mục (`return FS.query(colRef);`) để thư mục mới tạo trên thiết bị khác không bao giờ bị lọc mất theo `sinceMs`[cite: 3].
+2. Trong `onDocs`: sau khi áp dụng `folders` / `blocks` / `rows`, nếu `changed > 0`, gọi `A.refresh(...)` trực tiếp (kèm `rebuildTreeIndex` qua `refreshFromSync`) để không bị trễ 150ms khi mở thư mục[cite: 1, 3].
+3. Trong panel **🔄 Đồng bộ ngay** (`[data-sy="now"]`): gọi `pullNow(true)` (kèm `push()` nếu không phải Guest) để đối chiếu lại toàn bộ `folders` và các thay đổi còn thiếu[cite: 3].
+
+```javascript
+// Thay thế hàm buildColQuery trong firebaseAdapter() của sync.js
+    function buildColQuery(name, sinceMs, forceFull) {
+      var colRef = FS.collection(db, 'workspaces', ws(), name);
+      if (name === 'folders') {
+        return FS.query(colRef);
+      }
+      if (!forceFull && sinceMs && sinceMs > 2000) {
+        return FS.query(colRef, FS.where('upd', '>=', FS.Timestamp.fromMillis(sinceMs - 2000)));
+      }
+      return FS.query(colRef);
+    }
+```[cite: 3]
+
+```javascript
+// Trong bindPanel() của sync.js, phần xử lý data-sy="now"
+      else if (a === 'now') {
+        S.err = '';
+        S.retry = 0;
+        S.quotaUntil = 0;
+        tripQuotaGuard._toasted = false;
+        pullNow(true);
+        push();
+      }
+```[cite: 3]
+
+---
+
+### 4. Kiểm tra nhanh sau khi cập nhật
+* Mở DevTools → Console, kiểm tra `window.LabApp.CFG.treeMenu` có đủ `mx960`, `mx2000`, `mx2008`, `thiet-bi-ip-khac`[cite: 1, 2].
+* Nếu Firestore Rules đang chặn `getDocs` trên `workspaces/{ws}/folders` hoặc `rows`, bấm **☁ Đồng bộ** để xem thông báo lỗi cụ thể[cite: 3].
+
+Bạn có muốn mình xuất sẵn 3 file đã ghép hoàn chỉnh (không cắt gọn) hoặc kiểm tra thêm Firestore Rules hiện tại không?
